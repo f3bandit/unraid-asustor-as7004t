@@ -1,0 +1,106 @@
+Menu="Utilities"
+Title="AS7004T Front Panel Tools"
+Icon="icon-display"
+Tag="tachometer"
+---
+<?php
+/* AS7004T Front panel tools: settings for the LCD, buttons, HDD LED and fan curve.
+ * Copyright (C) 2026 f3bandit. MIT License. */
+$at_plg = '/usr/local/emhttp/plugins/as7004t.tools';
+$at = parse_ini_file("$at_plg/default.cfg");
+$at_cfg = '/boot/config/plugins/as7004t.tools/as7004t.tools.cfg';
+if (is_file($at_cfg)) $at = array_merge($at, parse_ini_file($at_cfg) ?: []);
+$at_driver = (bool)array_filter(glob('/sys/class/hwmon/hwmon*/name') ?: [], fn($f) => trim(@file_get_contents($f)) === 'it8728');
+$at_lcd = trim(shell_exec('pgrep -x openlcmd') ?? '') !== '';
+$at_fan = trim(shell_exec('pgrep -f as7004t-fan.sh') ?? '') !== '';
+$at_yes = fn($k) => $at[$k] ?? 'yes';
+function at_yesno($name, $value) {
+  return "<select name=\"$name\">".mk_option($value, 'yes', _('Yes')).mk_option($value, 'no', _('No'))."</select>";
+}
+?>
+<?if (!$at_driver):?>
+<p class="notice">_(The asustor_it87 driver is not loaded, so fan and HDD LED control are off. Install the asustor Platform Drivers plugin by Terebi42 from Apps, then reboot)_.</p>
+<?endif;?>
+
+<form markdown="1" name="as7004t_tools" method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="as7004t.tools/as7004t.tools.cfg">
+<input type="hidden" name="#command" value="/plugins/as7004t.tools/scripts/rc.as7004t">
+<input type="hidden" name="#arg[1]" value="restart">
+
+_(Status)_:
+: LCD <?=$at_lcd ? '<span class="green-text">'._('running').'</span>' : '<span class="red-text">'._('stopped').'</span>'?> &nbsp; · &nbsp; _(Fan curve)_ <?=$at_fan ? '<span class="green-text">'._('running').'</span>' : '<span class="red-text">'._('stopped').'</span>'?>
+
+<div class="title"><span class="left"><i class="fa fa-desktop title"></i>_(LCD screen)_</span></div>
+
+_(Turn the screen off after)_:
+: <input type="number" name="LCD_TIMEOUT" min="0" max="1440" value="<?=htmlspecialchars($at['LCD_TIMEOUT'])?>" class="narrow"> _(minutes without a button press (0 = always on))_
+
+_(Show each status page for)_:
+: <input type="number" name="LCD_ROTATE" min="1" max="600" value="<?=htmlspecialchars($at['LCD_ROTATE'])?>" class="narrow"> _(seconds)_
+
+_(Page: host name and IP address)_:
+: <?=at_yesno('LCD_PAGE_NETWORK', $at_yes('LCD_PAGE_NETWORK'))?>
+
+_(Page: array state and usage)_:
+: <?=at_yesno('LCD_PAGE_ARRAY', $at_yes('LCD_PAGE_ARRAY'))?>
+
+_(Page: CPU and hottest disk temperature)_:
+: <?=at_yesno('LCD_PAGE_TEMPS', $at_yes('LCD_PAGE_TEMPS'))?>
+
+_(Page: fan speed)_:
+: <?=at_yesno('LCD_PAGE_FAN', $at_yes('LCD_PAGE_FAN'))?>
+
+<div class="title"><span class="left"><i class="fa fa-hand-pointer-o title"></i>_(Front buttons)_</span></div>
+
+_(Shutdown and Restart in the menu)_:
+: <?=at_yesno('BTN_POWER_MENU', $at_yes('BTN_POWER_MENU'))?> _(System menu on the LCD (Enter, then the arrows))_
+
+_(Ask to confirm Shutdown and Restart)_:
+: <?=at_yesno('BTN_CONFIRM', $at_yes('BTN_CONFIRM'))?>
+
+<div class="title"><span class="left"><i class="fa fa-lightbulb-o title"></i>_(HDD LED)_</span></div>
+
+_(Control the HDD LED)_:
+: <?=at_yesno('LED_ENABLE', $at_yes('LED_ENABLE'))?> _(No: it stays in the firmware's slow blink)_
+
+_(Blink while the disks are busy)_:
+: <?=at_yesno('LED_ACTIVITY', $at_yes('LED_ACTIVITY'))?> _(2 Hz)_
+
+_(Blink fast on a problem)_:
+: <?=at_yesno('LED_FAULT', $at_yes('LED_FAULT'))?> _(4 Hz: disk error, missing disk, pool fault or unacknowledged SMART warning)_
+
+<div class="title"><span class="left"><i class="fa fa-asterisk title"></i>_(Fan curve)_</span></div>
+
+_(Use the fan curve)_:
+: <?=at_yesno('FAN_ENABLE', $at_yes('FAN_ENABLE'))?> _(No: leave the fan to another tool, e.g. Dynamix Auto Fan)_
+
+_(Minimum speed)_:
+: <input type="number" name="FAN_PWM_MIN" min="30" max="255" value="<?=htmlspecialchars($at['FAN_PWM_MIN'])?>" class="narrow"> _(PWM 30-255; 30 is about 960 rpm on the stock fan)_
+
+_(Hard drives: start speeding up at)_:
+: <input type="number" name="FAN_HDD_LOW" min="20" max="70" value="<?=htmlspecialchars($at['FAN_HDD_LOW'])?>" class="narrow"> °C
+
+_(Hard drives: medium speed at)_:
+: <input type="number" name="FAN_HDD_MID" min="21" max="70" value="<?=htmlspecialchars($at['FAN_HDD_MID'])?>" class="narrow"> °C, _(speed)_ <input type="number" name="FAN_PWM_MID" min="30" max="255" value="<?=htmlspecialchars($at['FAN_PWM_MID'])?>" class="narrow"> _(PWM)_
+
+_(Hard drives: full speed at)_:
+: <input type="number" name="FAN_HDD_HIGH" min="22" max="70" value="<?=htmlspecialchars($at['FAN_HDD_HIGH'])?>" class="narrow"> °C
+
+_(CPU: start speeding up at)_:
+: <input type="number" name="FAN_CPU_LOW" min="30" max="100" value="<?=htmlspecialchars($at['FAN_CPU_LOW'])?>" class="narrow"> °C
+
+_(CPU: full speed at)_:
+: <input type="number" name="FAN_CPU_HIGH" min="31" max="100" value="<?=htmlspecialchars($at['FAN_CPU_HIGH'])?>" class="narrow"> °C
+
+_(Check temperatures every)_:
+: <input type="number" name="FAN_INTERVAL" min="5" max="300" value="<?=htmlspecialchars($at['FAN_INTERVAL'])?>" class="narrow"> _(seconds)_
+
+&nbsp;
+: <span class="inline-block">
+  <input type="submit" name="#apply" value="_(Apply)_" disabled>
+  <input type="button" value="_(Done)_" onclick="done()">
+  </span>
+
+</form>
+
+<p>_(Built on)_ <a href="https://github.com/mafredri/lcm" target="_blank">lcm / openlcmd</a> _(and)_ <a href="https://github.com/mafredri/asustor-platform-driver" target="_blank">asustor-platform-driver</a> _(by Mathias Fredriksson (mafredri) and contributors, with the driver packaged for Unraid by)_ <a href="https://github.com/Terebi42/unraid-asustor-pfd" target="_blank">Terebi42</a>. _(The fan curve replaces)_ Dynamix Auto Fan _(by Bergware and gfjardim, which this setup used before)_.</p>

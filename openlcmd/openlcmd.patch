@@ -1,9 +1,9 @@
 diff --git a/cmd/openlcmd/led.go b/cmd/openlcmd/led.go
 new file mode 100644
-index 0000000..0bbdad8
+index 0000000..a9a4bfd
 --- /dev/null
 +++ b/cmd/openlcmd/led.go
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,204 @@
 +package main
 +
 +// Front-panel HDD LED for the ASUSTOR AS7004T (AS70 series).
@@ -140,9 +140,15 @@ index 0000000..0bbdad8
 +	return total
 +}
 +
++// ledOptions picks which states the HDD LED shows besides on/stopped.
++type ledOptions struct {
++	activity bool // 2 Hz while the disks are busy
++	fault    bool // 4 Hz on a disk, pool or SMART problem
++}
++
 +// runHDDLed drives the HDD LED until ctx ends, then hands it back in the
 +// firmware's slow-blink state.
-+func runHDDLed(ctx context.Context) {
++func runHDDLed(ctx context.Context, opt ledOptions) {
 +	dir := hwmonDir("it8728")
 +	if dir == "" {
 +		log.Println("hdd led: it8728 hwmon not found, LED control disabled")
@@ -191,11 +197,11 @@ index 0000000..0bbdad8
 +
 +		v := readIni("/var/local/emhttp/var.ini")
 +		switch {
-+		case arrayFault():
++		case opt.fault && arrayFault():
 +			set(ledError)
 +		case v["mdState"] != "STARTED":
 +			set(ledStopped)
-+		case active:
++		case opt.activity && active:
 +			set(ledActivity)
 +		default:
 +			set(ledOn)
@@ -203,7 +209,7 @@ index 0000000..0bbdad8
 +	}
 +}
 diff --git a/cmd/openlcmd/main.go b/cmd/openlcmd/main.go
-index eac4d33..370ff06 100644
+index eac4d33..44f343e 100644
 --- a/cmd/openlcmd/main.go
 +++ b/cmd/openlcmd/main.go
 @@ -5,6 +5,7 @@ import (
@@ -214,16 +220,26 @@ index eac4d33..370ff06 100644
  	"os/signal"
  	"strings"
  	"syscall"
-@@ -27,6 +28,8 @@ func main() {
+@@ -23,10 +24,17 @@ const (
+ )
+ 
+ func main() {
+-	// TODO(): Configuration.
  	debug := flag.Bool("debug", false, "Enable debug logging")
  	enableSystemd := flag.Bool("systemd", false, "Runs in systemd mode (removes timestamps from logging)")
  	enableUinput := flag.Bool("uinput", false, "Relay button presses via uinput virtual keyboard (/devices/virtual/input)")
 +	timeout := flag.Duration("timeout", 0, "Turn the display off after this long without activity (0 = always on)")
 +	rotate := flag.Duration("rotate", 5*time.Second, "Time each status page stays on the home screen")
++	pageList := flag.String("pages", "network,array,temps,fan", "Status pages on the home screen, in order (network, array, temps, fan)")
++	hddLed := flag.Bool("hddled", true, "Drive the front-panel HDD LED (off: leave it in the firmware's slow blink)")
++	ledActivity := flag.Bool("led-activity", true, "HDD LED blinks at 2 Hz while the disks are busy")
++	ledFault := flag.Bool("led-fault", true, "HDD LED blinks fast on a disk, pool or SMART problem")
++	powerMenu := flag.Bool("power-menu", true, "Show Shutdown and Restart under System in the button menu")
++	confirm := flag.Bool("confirm", true, "Ask for confirmation before Shutdown and Restart")
  
  	flag.Parse()
  
-@@ -62,45 +65,48 @@ func main() {
+@@ -62,106 +70,153 @@ func main() {
  		defer kbd.Close()
  	}
  
@@ -260,20 +276,33 @@ index eac4d33..370ff06 100644
 -					break
 -				}
 -			}
--		}
 +	ledDone := make(chan struct{})
-+	go func() { runHDDLed(ctx); close(ledDone) }()
++	if *hddLed {
++		go func() { runHDDLed(ctx, ledOptions{activity: *ledActivity, fault: *ledFault}); close(ledDone) }()
++	} else {
++		close(ledDone)
++	}
 +	defer func() { cancel(); <-ledDone }()
++
++	dt := &diskTemps{}
++	allPages := map[string]func() (string, string){
++		"network": func() (string, string) { return hostIP(ctx) },
++		"array":   arrayLines,
++		"temps":   func() (string, string) { return tempLines(dt) },
++		"fan":     func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() },
++	}
++	var pages []func() (string, string)
++	for _, name := range strings.Split(*pageList, ",") {
++		if p, ok := allPages[strings.TrimSpace(name)]; ok {
++			pages = append(pages, p)
+ 		}
++	}
++	if len(pages) == 0 {
++		pages = append(pages, allPages["network"])
++	}
  
 -		setDisplay(mon, lcm.DisplayTop, 0, hostname)
 -		setDisplay(mon, lcm.DisplayBottom, 0, ipaddr)
-+	dt := &diskTemps{}
-+	pages := []func() (string, string){
-+		func() (string, string) { return hostIP(ctx) },
-+		arrayLines,
-+		func() (string, string) { return tempLines(dt) },
-+		func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() },
-+	}
 +	var page int
 +	show := func(p func() (string, string)) {
 +		top, bottom := p()
@@ -288,6 +317,10 @@ index eac4d33..370ff06 100644
 +		show(pages[page%len(pages)])
  		return nil
  	})
+-
+-	mon.SetMenu(
+-		monitor.MenuItem{
+-			Name: "Main",
 +	go func() {
 +		t := time.NewTicker(*rotate)
 +		defer t.Stop()
@@ -301,46 +334,54 @@ index eac4d33..370ff06 100644
 +			}
 +		}
 +	}()
- 
- 	mon.SetMenu(
- 		monitor.MenuItem{
-@@ -109,12 +115,26 @@ func main() {
++
++	// infoPage shows one status page for a few seconds from the Info menu.
++	infoPage := func(name, key string) monitor.MenuItem {
++		return monitor.MenuItem{Name: name, Func: func(context.Context) error {
++			show(allPages[key])
++			time.Sleep(4 * time.Second)
++			return nil
++		}}
++	}
++	menu := []monitor.MenuItem{
++		{
++			Name: "Info",
++			SubMenu: []monitor.MenuItem{
++				infoPage("Network", "network"),
++				infoPage("Array", "array"),
++				infoPage("Temperatures", "temps"),
++				infoPage("Fan", "fan"),
++			},
++		},
++	}
++	if *powerMenu {
++		menu = append(menu, monitor.MenuItem{
++			Name: "System",
+ 			SubMenu: []monitor.MenuItem{
  				{
- 					Name: "Info",
- 					SubMenu: []monitor.MenuItem{
+-					Name: "Info",
+-					SubMenu: []monitor.MenuItem{
 -						{
 -							Name: "WIP",
 -							Func: func(ctx context.Context) error {
 -								return nil
 -							},
 -						},
-+						{Name: "Network", Func: func(ctx context.Context) error {
-+							show(func() (string, string) { return hostIP(ctx) })
-+							time.Sleep(4 * time.Second)
-+							return nil
-+						}},
-+						{Name: "Array", Func: func(context.Context) error {
-+							show(arrayLines)
-+							time.Sleep(4 * time.Second)
-+							return nil
-+						}},
-+						{Name: "Temperatures", Func: func(context.Context) error {
-+							show(func() (string, string) { return tempLines(dt) })
-+							time.Sleep(4 * time.Second)
-+							return nil
-+						}},
-+						{Name: "Fan", Func: func(ctx context.Context) error {
-+							show(func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() })
-+							time.Sleep(4 * time.Second)
-+							return nil
-+						}},
++					Name:    "Shutdown",
++					Confirm: *confirm,
++					Func: func(ctx context.Context) error {
++						setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
++						setDisplay(mon, lcm.DisplayBottom, 0, "")
++						return exec.Command("/sbin/poweroff").Start()
  					},
  				},
  				{
-@@ -124,20 +144,18 @@ func main() {
- 							Name:    "Shutdown",
- 							Confirm: true,
- 							Func: func(ctx context.Context) error {
+-					Name: "System",
+-					SubMenu: []monitor.MenuItem{
+-						{
+-							Name:    "Shutdown",
+-							Confirm: true,
+-							Func: func(ctx context.Context) error {
 -								// if mon.Confirm(ctx, "Are you sure?") {
 -								// 	setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
 -								// 	setDisplay(mon, lcm.DisplayBottom, 0, "")
@@ -348,23 +389,54 @@ index eac4d33..370ff06 100644
 -								// }
 -								// mon.Back()
 -								return nil
-+								setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
-+								setDisplay(mon, lcm.DisplayBottom, 0, "")
-+								return exec.Command("/sbin/poweroff").Start()
- 							},
- 						},
- 						{
- 							Name:    "Restart",
- 							Confirm: true,
- 							Func: func(ctx context.Context) error {
+-							},
+-						},
+-						{
+-							Name:    "Restart",
+-							Confirm: true,
+-							Func: func(ctx context.Context) error {
 -								return nil
-+								setDisplay(mon, lcm.DisplayTop, 0, "Restarting...")
-+								setDisplay(mon, lcm.DisplayBottom, 0, "")
-+								return exec.Command("/sbin/reboot").Start()
- 							},
- 						},
+-							},
+-						},
++					Name:    "Restart",
++					Confirm: *confirm,
++					Func: func(ctx context.Context) error {
++						setDisplay(mon, lcm.DisplayTop, 0, "Restarting...")
++						setDisplay(mon, lcm.DisplayBottom, 0, "")
++						return exec.Command("/sbin/reboot").Start()
  					},
-@@ -162,6 +180,34 @@ func main() {
+ 				},
+-				{
+-					Name: program,
+-					SubMenu: []monitor.MenuItem{
+-						{
+-							Name: "Version",
+-							Func: func(_ context.Context) error {
+-								setDisplay(mon, lcm.DisplayBottom, 0, program+" "+version)
+-								time.Sleep(3 * time.Second)
+-								return nil
+-							},
+-						},
+-					},
++			},
++		})
++	}
++	menu = append(menu, monitor.MenuItem{
++		Name: program,
++		SubMenu: []monitor.MenuItem{
++			{
++				Name: "Version",
++				Func: func(_ context.Context) error {
++					setDisplay(mon, lcm.DisplayBottom, 0, program+" "+version)
++					time.Sleep(3 * time.Second)
++					return nil
+ 				},
+ 			},
+ 		},
+-	)
++	})
++	mon.SetMenu(monitor.MenuItem{Name: "Main", SubMenu: menu})
+ 
  	<-ctx.Done()
  }
  

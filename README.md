@@ -133,6 +133,32 @@ Reboot once afterwards. Then:
 
 Hardware details, measurements and how each part was found are in [docs/hardware.md](docs/hardware.md).
 
+## AS7004T Front panel tools (plugin)
+
+One plugin for the front panel and the fan: the LCD status pages, the front buttons (Info pages,
+Shutdown, Restart), the HDD LED and a quiet fan curve, with a settings page under
+**Settings → User Utilities → AS7004T Front Panel Tools**:
+
+| Section | Settings |
+|---|---|
+| **LCD screen** | Screen-off timeout (minutes, 0 = always on), how long each page shows, which pages show (host name and IP, array, temperatures, fan) |
+| **Front buttons** | Shutdown and Restart in the System menu on or off, confirm prompt on or off |
+| **HDD LED** | LED control on or off, 2 Hz blink while the disks are busy, fast blink on a problem |
+| **Fan curve** | On or off, minimum speed, the hard-drive and CPU temperatures where the fan speeds up, how often it checks |
+
+It needs the **asustor Platform Drivers** plugin by Terebi42 (from Apps) for the `asustor_it87` driver;
+without it the LCD and buttons still work, and the settings page says that fan and LED control are off.
+
+Install it from **Plugins → Install Plugin** with:
+
+```
+https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/tools/as7004t.tools.plg
+```
+
+It replaces the go-file lines from earlier setups that started `openlcmd` and the fan curve: when it
+finds them it comments them out (the go file is saved first as `go.pre-as7004t-tools`). Use its fan
+curve instead of Dynamix Auto Fan, or switch the curve off in its settings to keep Auto Fan.
+
 ## Phosphor theme (optional)
 
 A webGUI theme in the colours of f3bandit's Phosphor frontend: dark panels over a faint amber hex
@@ -186,6 +212,7 @@ install.
 | `installer/build-installer.sh` | Builds the AS7004T stick image from an official Unraid Installer release |
 | `openlcmd/` | `openlcmd.patch` and `build.sh`: the LCD daemon, built from mafredri/lcm plus this patch |
 | `postinstall/as7004t-setup.sh` | Hardware setup on the installed NAS |
+| `tools/` | The AS7004T Front panel tools plugin: `as7004t.tools/` (settings page, start script, fan curve), `as7004t.tools.plg`, `build.sh` |
 | `theme/` | The Phosphor theme plugin: `phosphor.theme/` (the files it installs), `phosphor.theme.plg`, `build.sh` |
 | `postinstall/files/` | `start.sh` for the LCD daemon, the internal-boot `startup.nsh`, the case icon |
 | `docs/hardware.md` | Board, LCD, buttons, LEDs, fans, BIOS and boot notes |
@@ -209,12 +236,13 @@ install.
   ([bootable-unraid-installer](https://github.com/unraid/bootable-unraid-installer), GPL-2.0).
   Unraid OS itself is not redistributed here.
 - **lcm / openlcmd** by [Mathias Fredriksson (mafredri)](https://github.com/mafredri/lcm), MIT.
-  `openlcmd.patch` builds on it.
+  `openlcmd.patch` builds on it; the Front panel tools plugin runs that build.
 - **asustor-platform-driver** (patched `asustor_it87`, LED blink control) by
   [mafredri and contributors](https://github.com/mafredri/asustor-platform-driver), GPL.
   The blink-mode research behind the HDD LED is from that project.
 - **asustor platform drivers plugin for Unraid** by [Terebi42](https://github.com/Terebi42/unraid-asustor-pfd).
-- **Dynamix System Autofan** by Bergware and gfjardim ([unraid/dynamix](https://github.com/unraid/dynamix)).
+- **Dynamix System Autofan** by Bergware and gfjardim ([unraid/dynamix](https://github.com/unraid/dynamix)); the Front panel
+  tools fan curve was made to replace it on this NAS.
 - **Aurora Theme** by [Tunefish](https://github.com/Tunefish92/Aurora-Theme): the Phosphor theme's way of
   restyling Unraid's newer components and the login page comes from studying it.
 - **Inter** by the Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)), SIL Open Font License 1.1, and

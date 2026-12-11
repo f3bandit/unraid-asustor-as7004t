@@ -1,0 +1,67 @@
+#!/bin/bash
+# AS7004T Front panel tools: start, stop or restart the LCD/buttons/HDD LED daemon (openlcmd)
+# and the fan curve, with the settings from the plugin's settings page.
+# Copyright (C) 2026 f3bandit. MIT License.
+PLG=/usr/local/emhttp/plugins/as7004t.tools
+CFG=/boot/config/plugins/as7004t.tools/as7004t.tools.cfg
+LOG=/var/log/openlcmd.log
+
+load_cfg() {
+  . $PLG/default.cfg
+  [[ -f $CFG ]] && . $CFG
+}
+yn() { [[ $1 == yes ]] && echo true || echo false; }
+log() { logger -t as7004t.tools "$*"; }
+
+driver_ok() {
+  grep -qs it8728 /sys/class/hwmon/hwmon*/name && return 0
+  modprobe asustor_it87 2>/dev/null
+  grep -qs it8728 /sys/class/hwmon/hwmon*/name
+}
+
+lcd_start() {
+  local pages=() t=${LCD_TIMEOUT:-0} r=${LCD_ROTATE:-5}
+  [[ $LCD_PAGE_NETWORK == yes ]] && pages+=(network)
+  [[ $LCD_PAGE_ARRAY == yes ]] && pages+=(array)
+  [[ $LCD_PAGE_TEMPS == yes ]] && pages+=(temps)
+  [[ $LCD_PAGE_FAN == yes ]] && pages+=(fan)
+  [[ $t =~ ^[0-9]+$ ]] || t=0
+  [[ $r =~ ^[0-9]+$ ]] && (( r >= 1 )) || r=5
+  local IFS=,
+  setsid $PLG/bin/openlcmd -timeout "${t}m" -rotate "${r}s" -pages "${pages[*]}" \
+    -hddled=$(yn "$LED_ENABLE") -led-activity=$(yn "$LED_ACTIVITY") -led-fault=$(yn "$LED_FAULT") \
+    -power-menu=$(yn "$BTN_POWER_MENU") -confirm=$(yn "$BTN_CONFIRM") >$LOG 2>&1 </dev/null &
+  log "LCD started (timeout ${t} min, pages ${pages[*]:-network}, every ${r} s)"
+}
+lcd_stop() {
+  pkill -x openlcmd 2>/dev/null || return 0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x openlcmd >/dev/null || return 0; sleep 0.5; done
+  pkill -9 -x openlcmd 2>/dev/null
+}
+fan_start() {
+  [[ $FAN_ENABLE == yes ]] || { log "fan curve off in settings"; return 0; }
+  setsid $PLG/scripts/as7004t-fan.sh >/dev/null 2>&1 </dev/null &
+}
+fan_stop() {
+  pkill -f as7004t-fan.sh 2>/dev/null || return 0
+  # an older copy of the curve may sit in a 20 s sleep before it handles the stop: wait for it
+  for _ in $(seq 60); do pgrep -f as7004t-fan.sh >/dev/null || return 0; sleep 0.5; done
+}
+
+case "$1" in
+  start)
+    load_cfg
+    driver_ok || log "asustor_it87 driver not loaded: install Terebi42's asustor Platform Drivers plugin; fan and HDD LED control are off"
+    lcd_stop; fan_stop
+    lcd_start
+    driver_ok && fan_start
+    ;;
+  stop)   lcd_stop; fan_stop ;;
+  restart) "$0" stop; "$0" start ;;
+  status)
+    pgrep -x openlcmd >/dev/null && echo "openlcmd: running" || echo "openlcmd: stopped"
+    pgrep -f as7004t-fan.sh >/dev/null && echo "fan curve: running" || echo "fan curve: stopped"
+    ;;
+  *) echo "usage: $0 start|stop|restart|status"; exit 1 ;;
+esac
+exit 0

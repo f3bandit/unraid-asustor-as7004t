@@ -1,0 +1,63 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "as7004t.tools">
+<!ENTITY author    "f3bandit">
+<!ENTITY version   "2026.12.11">
+<!ENTITY github    "f3bandit/unraid-asustor-as7004t">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
+<!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
+<!ENTITY pkgSHA    "ab386d92fe902d9876adc9079bbe2b0cfeb720ea8f61a82727b162477b4b6bf6">
+<!ENTITY pkg       "/boot/config/plugins/&name;">
+<!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
+
+<CHANGES>
+### 2026.12.11
+- First release: LCD status pages and screen timeout, front buttons with Shutdown/Restart, HDD LED,
+  and the AS7004T fan curve in one plugin, with a settings page under Settings, User Utilities.
+</CHANGES>
+
+<FILE Name="&pkg;/&name;-&version;.txz" Run="upgradepkg --install-new">
+<URL>&pkgURL;</URL>
+<SHA256>&pkgSHA;</SHA256>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+mkdir -p &pkg;
+find &pkg; -maxdepth 1 -name '&name;-*.txz' ! -name '&name;-&version;.txz' -delete
+chmod 755 &emhttp;/bin/openlcmd &emhttp;/scripts/rc.as7004t &emhttp;/scripts/as7004t-fan.sh
+
+# Needs the asustor_it87 driver from Terebi42's asustor Platform Drivers plugin.
+if ! grep -qs it8728 /sys/class/hwmon/hwmon*/name &amp;&amp; ! modprobe asustor_it87 2>/dev/null; then
+  echo "NOTE: the asustor_it87 driver is not loaded. Install the asustor Platform Drivers plugin"
+  echo "      (Terebi42) from Apps for fan and HDD LED control. The LCD and buttons work without it."
+fi
+
+# Older AS7004T setups started openlcmd and the fan curve from the go file: this plugin runs them
+# now, so those lines are switched off (go file backed up first).
+go=/boot/config/go
+if grep -qE '^[^#]*(plugins/openlcmd/start\.sh|as7004t-fan/as7004t-fan\.sh)' $go 2>/dev/null; then
+  cp $go $go.pre-as7004t-tools
+  sed -i -E 's@^([^#]*(plugins/openlcmd/start\.sh|as7004t-fan/as7004t-fan\.sh).*)$@# \1  # now started by the AS7004T Front panel tools plugin@' $go
+  echo "go file: the old openlcmd and fan curve lines are now commented out (backup: go.pre-as7004t-tools)"
+fi
+
+&emhttp;/scripts/rc.as7004t start
+echo "AS7004T Front panel tools &version; installed. Settings: Settings, User Utilities, AS7004T Front Panel Tools."
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+&emhttp;/scripts/rc.as7004t stop 2>/dev/null
+removepkg &name;-&version; 2>/dev/null
+rm -rf &emhttp;
+rm -f &pkg;/&name;-*.txz
+echo "AS7004T Front panel tools removed. Settings stay in &pkg;."
+[ -f /boot/config/go.pre-as7004t-tools ] &amp;&amp; echo "The go file before this plugin is saved as /boot/config/go.pre-as7004t-tools."
+</INLINE>
+</FILE>
+
+</PLUGIN>
