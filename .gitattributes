@@ -2,3 +2,4 @@
 *.nsh -text
 *.patch -text
 *.png binary
+*.woff2 binary

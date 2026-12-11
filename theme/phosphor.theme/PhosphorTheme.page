@@ -1,0 +1,55 @@
+Menu="UserPreferences"
+Title="Phosphor Theme"
+Icon="icon-display"
+Tag="paint-brush"
+---
+<?php
+/* Phosphor theme for Unraid: settings page.
+ * Copyright (C) 2026 f3bandit. MIT License. */
+require_once '/usr/local/emhttp/plugins/phosphor.theme/include/state.php';
+$ph = phosphor_theme_state();
+$ph_names = ['hex' => _('Hexagons'), 'hexbold' => _('Hexagons, bold'), 'honeycomb' => _('Honeycomb, inverted'), 'none' => _('None')];
+?>
+<?if ($ph['killed']):?>
+<p class="phosphor-note">_(The theme is off: the kill switch file is on the flash drive)_ (<code>/boot/config/plugins/phosphor.theme/DISABLE</code>). _(Delete it to turn the theme back on)_.</p>
+<?elseif ($ph['paused']):?>
+<form method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="phosphor.theme/phosphor.theme.cfg">
+<input type="hidden" name="APPROVED" value="<?=htmlspecialchars($ph['version'])?>">
+<p class="phosphor-note">_(The theme is paused because Unraid changed)_<?=$ph['approved'] ? ' ('.htmlspecialchars($ph['approved']).' → '.htmlspecialchars($ph['version']).')' : ''?>. _(Check that the webGUI works, then turn the theme back on for this version)_.</p>
+<input type="submit" value="_(Approve Unraid)_ <?=htmlspecialchars($ph['version'])?>">
+</form>
+<?endif;?>
+
+<form markdown="1" name="phosphor_theme" method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="phosphor.theme/phosphor.theme.cfg">
+
+_(Theme)_:
+: <select name="ENABLED">
+  <?=mk_option($ph['enabled'] ? 'yes' : 'no', 'yes', _('On'))?>
+  <?=mk_option($ph['enabled'] ? 'yes' : 'no', 'no', _('Off'))?>
+  </select>
+
+_(Accent)_:
+: <select name="ACCENT">
+  <?foreach ($ph['accents'] as $k => $v):?>
+  <?=mk_option($ph['accent'], $k, _(ucfirst($k)))?>
+  <?endforeach;?>
+  </select>
+
+_(Background)_:
+: <select name="TEXTURE">
+  <?foreach ($ph_names as $k => $n):?>
+  <?=mk_option($ph['texture'], $k, $n)?>
+  <?endforeach;?>
+  </select>
+
+&nbsp;
+: <span class="inline-block">
+  <input type="submit" name="#apply" value="_(Apply)_" disabled>
+  <input type="button" value="_(Done)_" onclick="done()">
+  </span>
+
+</form>
+
+<p class="phosphor-note">_(Safety: the theme pauses itself after every Unraid update until you approve the new version here. Creating the file)_ <code>/boot/config/plugins/phosphor.theme/DISABLE</code> _(turns it off even if the webGUI will not load. Removing the plugin brings back the stock look)_.</p>

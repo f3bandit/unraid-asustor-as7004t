@@ -1,0 +1,36 @@
+Menu="Buttons:999"
+Link="phosphor-theme-hook"
+---
+<?php
+/* Phosphor theme for Unraid: loads the theme on every webGUI page, when it is on.
+ * Off when: switched off in Settings, the DISABLE file is on the flash drive,
+ * or Unraid's version changed since it was last approved.
+ * Copyright (C) 2026 f3bandit. MIT License. */
+require_once '/usr/local/emhttp/plugins/phosphor.theme/include/state.php';
+$ph = phosphor_theme_state();
+if ($ph['active']):
+  $ph_tex = $ph['texture'] === 'none' ? 'none' : "url(/plugins/phosphor.theme/images/tex-{$ph['accent']}-{$ph['texture']}.svg)";
+?>
+<link type="text/css" rel="stylesheet" href="<?php autov('/plugins/phosphor.theme/styles/phosphor.css') ?>">
+<style>
+html.phosphor:root {
+  --ph-acc: <?= sprintf('#%06x', $ph['acc']) ?>;
+  --ph-on: <?= phosphor_theme_mix($ph['acc'], 0x141416, 0.20) ?>;
+  --ph-acc-mid: <?= phosphor_theme_mix($ph['acc'], 0x0e0e10, 0.45) ?>;
+  --ph-acc-soft: <?= phosphor_theme_mix($ph['acc'], 0x0e0e10, 0.13) ?>;
+  --ph-tex: <?= $ph_tex ?>;
+  --ph-acc-hsl: <?= phosphor_theme_hsl($ph['acc']) ?>;
+}
+<?php
+/* the accent's shades for Unraid's newer components (they pick 50..950 from a scale) */
+$ph_acc = sprintf('#%06x', $ph['acc']); $ph_scale = '';
+foreach ([50 => 'white 90%', 100 => 'white 80%', 200 => 'white 62%', 300 => 'white 42%', 400 => 'white 20%', 500 => 'white 0%',
+          600 => 'black 12%', 700 => 'black 28%', 800 => 'black 44%', 900 => 'black 58%', 950 => 'black 72%'] as $n => $m) {
+  $ph_scale .= "--ui-color-primary-$n: color-mix(in oklab, $ph_acc, $m); --color-primary-$n: color-mix(in oklab, $ph_acc, $m); ";
+}
+?>
+/* raised weight: Unraid sets these again, at the same weight, in a sheet that loads later */
+html.phosphor .unapi:not(#ph-none):not(#ph-none) { <?= $ph_scale ?> }
+</style>
+<script>document.documentElement.classList.add('phosphor');</script>
+<?php endif; ?>

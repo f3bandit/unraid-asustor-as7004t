@@ -1,0 +1,52 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "phosphor.theme">
+<!ENTITY author    "f3bandit">
+<!ENTITY version   "2026.12.11">
+<!ENTITY github    "f3bandit/unraid-asustor-as7004t">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/theme/phosphor.theme.plg">
+<!ENTITY pkgURL    "https://github.com/&github;/releases/download/phosphor-theme-&version;/&name;-&version;.txz">
+<!ENTITY pkgSHA    "516c4d926ded69c8ccdce5ef26588471c54dfe6e1e04b6d272b1fadf0b39cbf6">
+<!ENTITY pkg       "/boot/config/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="paint-brush" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
+
+<CHANGES>
+### 2026.12.11
+- First release: Phosphor colours and hex background, panels, tabs, buttons, meters, pop-ups,
+  Unraid's newer components (API pages, update pop-up) and the login page.
+- Pauses itself after every Unraid update until approved; DISABLE file on the flash drive as a kill switch.
+</CHANGES>
+
+<FILE Name="&pkg;/&name;-&version;.txz" Run="upgradepkg --install-new">
+<URL>&pkgURL;</URL>
+<SHA256>&pkgSHA;</SHA256>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+mkdir -p &pkg;
+cfg=&pkg;/&name;.cfg
+if [ ! -f "$cfg" ]; then
+  ver=$(sed -n 's/^version="\(.*\)"/\1/p' /etc/unraid-version)
+  printf 'ENABLED="yes"\nACCENT="amber"\nTEXTURE="hex"\nAPPROVED="%s"\n' "$ver" > "$cfg"
+fi
+# keep only this version's package on the flash drive
+find &pkg; -maxdepth 1 -name '&name;-*.txz' ! -name '&name;-&version;.txz' -delete
+# theme the login and set-password pages (redone at every boot, as those pages are rebuilt)
+bash /usr/local/emhttp/plugins/&name;/include/login-hook.sh apply
+echo "Phosphor theme &version; installed. Settings: Settings, User Preferences, Phosphor Theme."
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+bash /usr/local/emhttp/plugins/&name;/include/login-hook.sh remove 2>/dev/null
+removepkg &name;-&version; 2>/dev/null
+rm -rf /usr/local/emhttp/plugins/&name;
+rm -f &pkg;/&name;-*.txz
+echo "Phosphor theme removed. Its settings stay in &pkg;."
+</INLINE>
+</FILE>
+
+</PLUGIN>

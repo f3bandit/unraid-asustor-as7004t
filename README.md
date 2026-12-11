@@ -133,6 +133,31 @@ Reboot once afterwards. Then:
 
 Hardware details, measurements and how each part was found are in [docs/hardware.md](docs/hardware.md).
 
+## Phosphor theme (optional)
+
+A webGUI theme in the colours of f3bandit's Phosphor frontend: dark panels over a faint amber hex
+background, Phosphor's fonts, cards, tabs and buttons, accent-coloured meters, and the same look on
+Unraid's newer pages (API settings, update pop-up) and on the login page. Pick the accent (amber, red,
+green, blue, purple) and the background (hexagons, bold hexagons, inverted honeycomb, none) under
+**Settings → User Preferences → Phosphor Theme**. Made for the **Black** display theme.
+
+Install it from **Plugins → Install Plugin** with:
+
+```
+https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/theme/phosphor.theme.plg
+```
+
+No Unraid file is changed on disk. The login page gets one added line, in the copy Unraid keeps in memory;
+the plugin adds it again at every boot and removes it on uninstall.
+
+**If something looks wrong:**
+
+- The theme switches itself off after every Unraid update. Check the webGUI, then turn it back on with
+  **Approve** on its settings page.
+- Create the file `/boot/config/plugins/phosphor.theme/DISABLE` (or the `DISABLE` file in the
+  `config/plugins/phosphor.theme` folder of the flash share) to turn it off, even if the webGUI won't load.
+- Remove it under **Plugins** to go back to the stock look.
+
 ## Building
 
 The [Build installer](.github/workflows/build.yml) action checks every Monday for a new release of the
@@ -161,6 +186,7 @@ install.
 | `installer/build-installer.sh` | Builds the AS7004T stick image from an official Unraid Installer release |
 | `openlcmd/` | `openlcmd.patch` and `build.sh`: the LCD daemon, built from mafredri/lcm plus this patch |
 | `postinstall/as7004t-setup.sh` | Hardware setup on the installed NAS |
+| `theme/` | The Phosphor theme plugin: `phosphor.theme/` (the files it installs), `phosphor.theme.plg`, `build.sh` |
 | `postinstall/files/` | `start.sh` for the LCD daemon, the internal-boot `startup.nsh`, the case icon |
 | `docs/hardware.md` | Board, LCD, buttons, LEDs, fans, BIOS and boot notes |
 | `.github/workflows/build.yml` | The automatic build |
@@ -189,7 +215,12 @@ install.
   The blink-mode research behind the HDD LED is from that project.
 - **asustor platform drivers plugin for Unraid** by [Terebi42](https://github.com/Terebi42/unraid-asustor-pfd).
 - **Dynamix System Autofan** by Bergware and gfjardim ([unraid/dynamix](https://github.com/unraid/dynamix)).
-- AS7004T port, installer, setup script, LCD pages, HDD LED and Auto Fan setup by [f3bandit](https://github.com/f3bandit).
+- **Aurora Theme** by [Tunefish](https://github.com/Tunefish92/Aurora-Theme): the Phosphor theme's way of
+  restyling Unraid's newer components and the login page comes from studying it.
+- **Inter** by the Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)), SIL Open Font License 1.1, and
+  **DejaVu Sans Mono** ([dejavu-fonts](https://dejavu-fonts.github.io)), Bitstream Vera license; both ship with the theme
+  (`theme/phosphor.theme/fonts/LICENSES.txt`).
+- Phosphor theme (design from f3bandit's Phosphor frontend) and the AS7004T port, installer, setup script, LCD pages, HDD LED and Auto Fan setup by [f3bandit](https://github.com/f3bandit).
 
 ## License
 

@@ -1,0 +1,65 @@
+/* Phosphor theme for Unraid: login and set-password pages (written into the page by
+ * include/login-head.php; --ph-acc, --ph-on and --ph-tex come with it).
+ * Copyright (C) 2026 f3bandit. MIT License. */
+body {
+  background-color: #0e0e10;
+  background-image: var(--ph-tex);
+  background-repeat: repeat;
+  background-attachment: fixed;
+  color: #ece8e1;
+  font-family: "Phosphor Inter", clear-sans, sans-serif;
+}
+#login {
+  background: rgba(23, 23, 27, 0.9);
+  border: 1px solid #2a2a31;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55);
+}
+#login .logo { border-radius: 16px 16px 0 0; }
+.angle:after {
+  background: var(--ph-on);
+  border-bottom: 2px solid var(--ph-acc);
+}
+#login .wordmark svg path { fill: var(--ph-acc); }
+h1 { color: #ece8e1; font-weight: 600; }
+h2 {
+  color: #8d8a85;
+  font-family: "Phosphor Mono", "DejaVu Sans Mono", monospace;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+#login .case { color: #8d8a85; }
+[type=email], [type=number], [type=password], [type=search], [type=tel], [type=text], [type=url], textarea {
+  font-family: "Phosphor Inter", clear-sans, sans-serif;
+  background-color: #0e0e10;
+  color: #ece8e1;
+  border: 1px solid #2a2a31;
+  border-radius: 10px;
+}
+[type=password]:focus, [type=text]:focus, [type=email]:focus, textarea:focus { border-color: var(--ph-acc); }
+::placeholder { color: #8d8a85; }
+.button, .button--small {
+  font-family: "Phosphor Inter", clear-sans, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: #ece8e1;
+  background: var(--ph-on);
+  border: 1px solid var(--ph-acc);
+  border-radius: 12px;
+  padding: 0.8rem 1.6rem;
+}
+.button:hover {
+  color: #0e0e10;
+  background: var(--ph-acc);
+}
+a {
+  color: var(--ph-acc);
+  font-family: "Phosphor Mono", "DejaVu Sans Mono", monospace;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+}
+a:hover { color: #ece8e1; }
+#login .error { color: #ff6b5e; }

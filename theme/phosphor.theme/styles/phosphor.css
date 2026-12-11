@@ -1,0 +1,332 @@
+/* Phosphor theme for Unraid: colours, background, panels and buttons from f3bandit's Phosphor frontend.
+ * Copyright (C) 2026 f3bandit. MIT License.
+ * A layer over Unraid's own stylesheets: no Unraid file is changed. Applies only while
+ * <html> has the "phosphor" class, which the theme's head hook adds when the theme is on. */
+
+@font-face { font-family: "Phosphor Inter"; src: url(../fonts/inter-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Phosphor Inter"; src: url(../fonts/inter-Medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Phosphor Inter"; src: url(../fonts/inter-SemiBold.woff2) format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Phosphor Mono"; src: url(../fonts/dejavu-sans-mono.woff2) format("woff2"); font-display: swap; }
+
+html.phosphor:root {
+  /* Phosphor's palette (theme.c) */
+  --ph-bg: #0e0e10;
+  --ph-panel: #17171b;
+  --ph-panel-a: rgba(23, 23, 27, 0.9);   /* cards at 90 %: the background shows through faintly */
+  --ph-line: #2a2a31;
+  --ph-text: #ece8e1;
+  --ph-dim: #8d8a85;
+  --ph-faint: #5c5a57;
+  --ph-red: #ff6b5e;
+  --ph-radius: 16px;
+  --ph-sans: "Phosphor Inter", Inter, clear-sans, system-ui, sans-serif;
+  --ph-mono: "Phosphor Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+
+  /* Unraid's own variables (themes/*.css), pointed at Phosphor's colours */
+  --text-color: var(--ph-text);
+  --blockquote-text-color: var(--ph-dim);
+  --alt-text-color: var(--ph-dim);
+  --disabled-text-color: var(--ph-faint);
+  --link-text-color: var(--ph-acc);
+  --background-color: var(--ph-bg);
+  --opac-background-color: var(--ph-panel-a);
+  --mild-background-color: var(--ph-panel);
+  --dashboard-background-color: var(--ph-panel-a);
+  --dashboard-icon-color: var(--ph-panel);
+  --usage-bar-background-color: var(--ph-line);
+  --usage-bar-used-background-color: var(--ph-acc);
+  --usage-disk-background-color: var(--ph-line);
+  --radio-background-color: var(--ph-line);
+  --border-color: var(--ph-line);
+  --disabled-border-color: var(--ph-line);
+  --input-border-color: var(--ph-line);
+  --disabled-input-border-color: var(--ph-line);
+  --textarea-border-color: var(--ph-line);
+  --table-border-color: var(--ph-line);
+  --table-background-color: var(--ph-panel-a);
+  --table-header-background-color: var(--ph-panel);
+  --hover-table-row-background-color: rgba(255, 255, 255, 0.04);
+  --title-header-background-color: var(--ph-panel-a);
+  --footer-text: var(--ph-dim);
+  --footer-background-color: var(--ph-panel);
+  --hr-color: var(--ph-line);
+  --small-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  --checkbox-color: var(--ph-acc);
+  --checkbox-hover-color: var(--ph-acc);
+  --brand-orange: var(--ph-acc);
+  --header-text-color: var(--ph-text);
+  --header-background-color: var(--ph-panel);
+  --scrollbar-color: #3a3a42;
+  --scrollbar-hover-color: var(--ph-dim);
+  --input-bg-color: var(--ph-bg);
+  --focus-input-bg-color: var(--ph-bg);
+  --shade-bg-color: var(--ph-panel);
+  --dynamix-filetree-bg-color: var(--ph-panel);
+
+  --button-text-color: var(--ph-text);
+  --button-border: 1px solid var(--ph-acc);
+  --button-background: var(--ph-on);
+  --button-background-size: auto;
+  --hover-button-border: var(--ph-acc);
+  --hover-button-text-color: var(--ph-bg);
+  --hover-button-background: var(--ph-acc);
+}
+
+/* page and background texture (texture.c: one tile, repeated) */
+/* on <html>, so it fills the whole window even when the page is shorter than it */
+html.phosphor {
+  min-height: 100%;
+  font-family: var(--ph-sans);
+  background-color: var(--ph-bg);
+  background-image: var(--ph-tex);
+  background-repeat: repeat;
+  background-attachment: fixed;
+}
+html.phosphor body {
+  font-family: var(--ph-sans);
+  background-color: transparent;
+  color: var(--ph-text);
+}
+
+/* header and menu bar */
+html.phosphor #header {
+  color: var(--ph-text);
+  background-color: var(--ph-panel-a);
+  border-bottom: 1px solid var(--ph-line);
+}
+html.phosphor .nav-tile {
+  background-color: var(--ph-panel-a);
+  font-family: var(--ph-mono);
+  letter-spacing: 0.14em;
+}
+html.phosphor .nav-item a,
+html.phosphor .nav-user a { color: var(--ph-dim); font-weight: 400; }
+html.phosphor .nav-item:hover a,
+html.phosphor .nav-item.active a { color: var(--ph-acc); }
+html.phosphor .nav-item:focus:after,
+html.phosphor .nav-item:hover:after,
+html.phosphor .nav-user.show:hover:after,
+html.phosphor .nav-item.active:after { background-color: var(--ph-acc); }
+html.phosphor #menu { border-bottom: 1px solid var(--ph-line); }
+
+/* section titles: Phosphor's spaced-capital labels */
+html.phosphor div.title {
+  font-family: var(--ph-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ph-dim);
+  border: 1px solid var(--ph-line);
+  border-radius: 12px;
+  background-color: var(--ph-panel-a);
+}
+html.phosphor div.title i,
+html.phosphor div.title .fa { color: var(--ph-acc); }
+
+/* cards: panels, tables and dashboard tiles */
+html.phosphor .Panel,
+html.phosphor table.unraid,
+html.phosphor table.disk_status,
+html.phosphor table.share_status,
+html.phosphor table.dashboard {
+  background-color: var(--ph-panel-a);
+  border-radius: var(--ph-radius);
+}
+html.phosphor table.unraid,
+html.phosphor table.disk_status,
+html.phosphor table.share_status { border: 1px solid var(--ph-line); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+html.phosphor table.unraid thead tr:first-child > td { background-color: var(--ph-panel); color: var(--ph-dim); }
+html.phosphor table.unraid tbody tr:nth-child(even) { background-color: rgba(255, 255, 255, 0.02); }
+html.phosphor .Panel { border: 1px solid var(--ph-line); }
+html.phosphor .Panel:hover { background-color: var(--ph-on); border-color: var(--ph-acc); }
+
+/* links */
+html.phosphor a { color: var(--ph-acc); }
+html.phosphor a.none,
+html.phosphor .Panel a,
+html.phosphor .nav-item a { text-decoration: none; }
+
+/* buttons: Phosphor's focused-card look; filled with the accent on hover */
+html.phosphor input[type="button"]:where(:not(.unapi *)),
+html.phosphor input[type="reset"]:where(:not(.unapi *)),
+html.phosphor input[type="submit"]:where(:not(.unapi *)),
+html.phosphor button:where(:not(.unapi *, [role="tab"])),
+html.phosphor a.button:where(:not(.unapi *)) {
+  font-family: var(--ph-sans);
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--ph-acc);
+  color: var(--ph-text);
+  background: var(--ph-on);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+html.phosphor input[type="button"]:where(:not(.unapi *)):hover:enabled,
+html.phosphor input[type="reset"]:where(:not(.unapi *)):hover:enabled,
+html.phosphor input[type="submit"]:where(:not(.unapi *)):hover:enabled,
+html.phosphor button:where(:not(.unapi *, [role="tab"])):hover:enabled,
+html.phosphor a.button:where(:not(.unapi *)):hover {
+  color: var(--ph-bg);
+  background: var(--ph-acc);
+}
+/* switched off: still readable, plainly not clickable */
+html.phosphor input[type="button"]:disabled,
+html.phosphor input[type="reset"]:disabled,
+html.phosphor input[type="submit"]:disabled,
+html.phosphor button:where(:not([role="tab"])):disabled {
+  border: 1px solid var(--ph-line);
+  color: #7d7a76;
+  background: var(--ph-panel-a);
+  opacity: 1;
+  cursor: default;
+}
+
+/* page tabs (Plugins, Management Access...): Phosphor's focused card for the open one */
+html.phosphor .tabs { border-bottom: 1px solid var(--ph-line); }
+html.phosphor .tabs button[role="tab"] {
+  opacity: 1;
+  color: var(--ph-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 12px 12px 0 0;
+  font-family: var(--ph-mono);
+  font-size: 1.25rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 1rem 1.4rem;
+}
+html.phosphor .tabs button[role="tab"]:hover,
+html.phosphor .tabs button[role="tab"]:focus-visible { color: var(--ph-text); background: rgba(255, 255, 255, 0.03); border-bottom-color: var(--ph-line); }
+html.phosphor .tabs button[role="tab"][aria-selected="true"] {
+  color: var(--ph-acc);
+  background: var(--ph-on);
+  border-color: var(--ph-line);
+  border-bottom: 2px solid var(--ph-acc);
+}
+html.phosphor .tabs button[role="tab"] i,
+html.phosphor .tabs button[role="tab"] .fa { color: inherit; }
+
+/* settings forms (label/value rows) sit on a card */
+html.phosphor #displaybox form:has(> dl) {
+  background-color: var(--ph-panel-a);
+  border: 1px solid var(--ph-line);
+  border-radius: var(--ph-radius);
+  padding: 1.2rem 2.4rem;
+  margin-bottom: 1.6rem;
+}
+html.phosphor #displaybox form:has(> dl) dl { border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
+html.phosphor #displaybox form:has(> dl) dl:last-of-type { border-bottom: none; }
+html.phosphor .inline_help,
+html.phosphor blockquote.inline_help {
+  background-color: #141416;
+  border: 1px solid var(--ph-line);
+  border-radius: 10px;
+  padding: 1rem 1.4rem;
+  color: var(--ph-dim);
+}
+
+/* pop-up windows (Feedback, System Information...) */
+html.phosphor .ui-dialog,
+html.phosphor .sweet-alert {
+  background-color: var(--ph-panel);
+  border: 1px solid var(--ph-line);
+  border-radius: var(--ph-radius);
+  color: var(--ph-text);
+}
+html.phosphor .ui-dialog .ui-dialog-titlebar {
+  background: #141416;
+  border: none;
+  border-bottom: 1px solid var(--ph-line);
+  border-radius: var(--ph-radius) var(--ph-radius) 0 0;
+  color: var(--ph-text);
+  font-family: var(--ph-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+html.phosphor .ui-dialog .ui-dialog-content { background: transparent; color: var(--ph-text); }
+html.phosphor .ui-widget-overlay { background: rgba(0, 0, 0, 0.6); opacity: 1; }
+
+/* text boxes and lists */
+html.phosphor input[type="text"],
+html.phosphor input[type="password"],
+html.phosphor input[type="number"],
+html.phosphor input[type="email"],
+html.phosphor input[type="url"],
+html.phosphor select,
+html.phosphor textarea {
+  color: var(--ph-text);
+  background-color: var(--ph-bg);
+  border: 1px solid var(--ph-line);
+  border-radius: 10px;
+  font-family: var(--ph-sans);
+}
+html.phosphor input:focus,
+html.phosphor select:focus,
+html.phosphor textarea:focus { border-color: var(--ph-acc); outline: none; }
+
+/* usage bars */
+html.phosphor .usage-bar { border-radius: 4px; background-color: var(--ph-line); }
+html.phosphor .usage-bar > span { background-color: var(--ph-acc); }
+/* load and usage meters (CPU, memory, GPU, disks): thin bars in the accent; the tall Main-page
+   bars, which have their figure printed over them, in a darker mix of it so the text stays readable;, Unraid's orange/red warning levels kept */
+html.phosphor .usage-disk { background-color: var(--ph-line); border-radius: 3px; }
+html.phosphor .usage-disk > span:first-child:not(.orangebar):not(.redbar) { background-color: var(--ph-acc-mid); }
+html.phosphor .usage-disk.sys > span:first-child:not(.orangebar):not(.redbar),
+html.phosphor .usage-disk.mm > span:first-child:not(.orangebar):not(.redbar) { background-color: var(--ph-acc); }
+html.phosphor .usage-disk > span:first-child { border-radius: 3px; }
+
+/* footer */
+html.phosphor #footer { background-color: var(--ph-panel-a); border-top: 1px solid var(--ph-line); color: var(--ph-dim); }
+
+/* settings page notes */
+html.phosphor .phosphor-note,
+.phosphor-note { color: var(--ph-dim, inherit); max-width: 70ch; }
+
+/* Unraid's newer components (API pages, update and notification pop-ups, new header menus).
+   They take their colours from their own variables, set on every .unapi element; these set
+   them to Phosphor's. The ":not(#ph-none)" only raises the rule's weight: Unraid sets the same
+   variables again, at matching weight, in a stylesheet that loads after this one. Approach
+   learned from Tunefish's Aurora Theme. */
+html.phosphor .unapi:not(#ph-none) {
+  /* Nuxt UI */
+  --ui-bg: var(--ph-panel-a);           /* 90 %, like the other cards: the hex shows through */
+  --ui-bg-muted: #141416;
+  --ui-bg-elevated: var(--ph-panel);
+  --ui-bg-accented: var(--ph-line);
+  --ui-border: var(--ph-line);
+  --ui-border-muted: var(--ph-line);
+  --ui-border-accented: #3a3a42;
+  --ui-text: var(--ph-text);
+  --ui-text-toned: var(--ph-text);
+  --ui-text-muted: var(--ph-dim);
+  --ui-text-dimmed: var(--ph-dim);
+  --ui-text-highlighted: #ffffff;
+  --ui-text-inverted: var(--ph-bg);
+  --ui-primary: var(--ph-acc);
+  --ui-radius: 0.75rem;
+  /* shadcn (H S% L%) */
+  --background: 240 7% 6% / 0.9;       /* (alpha inside the value: they use hsl(var(--background))) */
+  --foreground: 38 22% 90%;
+  --card: 240 8% 10% / 0.9;
+  --card-foreground: 38 22% 90%;
+  --popover: 240 8% 10%;
+  --popover-foreground: 38 22% 90%;
+  --muted: 240 7% 8%;
+  --muted-foreground: 38 3% 54%;
+  --secondary: 240 8% 14%;
+  --secondary-foreground: 38 22% 90%;
+  --accent: 240 8% 14%;
+  --accent-foreground: 38 22% 90%;
+  --border: 240 8% 18%;
+  --input: 240 8% 18%;
+  --primary: var(--ph-acc-hsl);
+  --primary-foreground: 240 7% 6%;
+  --ring: var(--ph-acc-hsl);
+  font-family: var(--ph-sans);
+}
+/* Unraid's red-to-orange brand gradient (buttons, borders) becomes the accent */
+html.phosphor .unapi .from-unraid-red { --tw-gradient-from: var(--ph-acc); }
+html.phosphor .unapi .to-orange { --tw-gradient-to: var(--ph-acc); }
