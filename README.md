@@ -1,0 +1,198 @@
+# Unraid on the ASUSTOR AS7004T
+
+Everything needed to run [Unraid](https://unraid.net) on an ASUSTOR AS7004T (AS70 series, Intel Haswell)
+in place of ADM, installed on an internal drive and with the front panel working:
+
+| Part | What you get |
+|---|---|
+| **Installer** | A boot stick image that gets the Unraid Installer past the AS7004T's UEFI, rebuilt automatically for every new Unraid Installer release |
+| **Internal boot** | Unraid on an internal SATA SSD; the USB stick only carries the license |
+| **Auto boot** | A UEFI boot entry plus a `startup.nsh` fallback, so the NAS boots with no keyboard |
+| **LCD** | The front screen shows IP, array state, temperatures and fan speed, and never turns off |
+| **Buttons** | Menu on the LCD: info pages, Shutdown and Restart |
+| **HDD LED** | Shows array health and disk activity |
+| **Fans** | Speed follows the hard drive temperatures |
+| **HDMI console** | Never blanks |
+| **ADM DOM** | Hidden from Unraid |
+
+Tested on an AS7004T with Unraid 7.4.1, BIOS `SBD_3.0.0.247` (Phoenix SecureCore), an i5-4570 and 16 GB RAM.
+The AS7002T and AS7008T use the same board family but are untested.
+
+> This is a community project. It is not made or supported by ASUSTOR or Lime Technology.
+> Installing Unraid erases the drive you install it to. Back up anything you need first.
+
+## What you need
+
+- An Unraid license (Starter, Unleashed or Lifetime; a trial works for testing).
+- **A USB stick for the license**, 1 GB or more, from a known brand. It stays plugged in.
+- **A second USB stick for the installer**, 4 GB or more. It is erased.
+- **A SATA SSD for Unraid** (the boot drive). Any size from 32 GB; the space Unraid doesn't use becomes a cache pool.
+- A keyboard and an HDMI monitor for the install.
+- Network access for the NAS during the install (the installer downloads Unraid OS).
+
+## 1. BIOS settings
+
+Press **F2** at power-on for the BIOS (it can take a few tries). Press **F11** for the boot menu.
+
+| Setting | Where | Value |
+|---|---|---|
+| Hide the ADM DOM | Advanced → South Bridge Configuration → SB USB Config → USB Per-Port Disable Control → **USB Port #2** | Disabled |
+
+The DOM is the small USB module inside the NAS that holds ADM. Disabling its port keeps Unraid from seeing it
+and leaves ADM untouched, so you can switch it back on later. The setup script also hides the DOM in software
+in case the port is left on.
+
+## 2. Make the installer stick
+
+Download `as7004t-unraid-installer-<version>-online.img.zip` from the
+[latest release](../../releases/latest), unzip it and write the `.img` to the installer stick with
+[Rufus](https://rufus.ie) (choose **DD Image** mode when asked), [balenaEtcher](https://etcher.balena.io)
+or `dd`.
+
+**Why not the official image as is?** On this board the official Installer stops in its GRUB menu with a
+blinking cursor in the top-left corner. This image is the official one plus a way around GRUB: an
+extra partition holds copies of the Installer's kernel and initrd, and a `startup.nsh` starts them
+directly from the board's built-in UEFI Shell. The official files are not changed.
+The build script is in [`installer/`](installer/build-installer.sh) if you'd rather build it yourself
+(see [Building](#building)).
+
+## 3. Install Unraid on the SSD
+
+1. Put the SSD in a drive bay. Bay 1 is fine; Unraid doesn't care which.
+2. Plug in the installer stick, the keyboard and the monitor. Leave the license stick out for now.
+3. Power on and press **F11**. Pick **Internal Shell**. USB sticks don't appear in this board's boot
+   list, so the UEFI Shell is how the stick gets started.
+4. The shell counts down and runs `startup.nsh`, which starts the Installer. If you pressed a key and
+   landed at the `Shell>` prompt, type `unraid.nsh` and press Enter. (`unraid-gfx.nsh` starts it
+   without `nomodeset`, in case the text console gives you trouble.)
+5. In the Installer, choose **internal boot** and pick the SSD. The default boot partition size is fine.
+   Let it finish all of its steps.
+6. Power off and remove the installer stick.
+
+## 4. License stick
+
+Unraid with internal boot reads the license from a USB stick (or the TPM; this board has none).
+Prepare the license stick on a PC:
+
+- Partition table **MBR** (a stick with no partition table, "superfloppy", gives `ENOFLASH4`).
+- One **FAT32** partition labeled **`UNRAID`**.
+
+Plug it into a USB port, power on and follow Unraid's own registration in the web UI. Some
+browsers don't install the key: if it won't take in one, try another (it worked in Edge).
+
+## 5. First boot
+
+Find the NAS's IP address on your router or on the HDMI console and open it in a browser. Unraid's
+onboarding walks you through the root password and the rest. Then open a terminal (the `>_` icon at the
+top right of the web UI) and continue below.
+
+## 6. Hardware setup
+
+In the Unraid terminal:
+
+```bash
+cd /tmp
+curl -fsSLO https://github.com/f3bandit/unraid-asustor-as7004t/releases/latest/download/as7004t-postinstall.tar.gz
+tar xzf as7004t-postinstall.tar.gz
+bash as7004t-postinstall/as7004t-setup.sh --dry-run   # shows what it will do
+bash as7004t-postinstall/as7004t-setup.sh
+```
+
+The script:
+
+1. Installs the **asustor platform drivers** plugin (patched `it87` fan driver) and **Dynamix Auto Fan Control**.
+2. Installs `openlcmd`, the LCD, button and HDD LED daemon, to `/boot/config/plugins/openlcmd/`.
+3. Adds a block to `/boot/config/go`: loads the fan driver before Unraid starts, hides the DOM, starts
+   the LCD daemon and keeps the HDMI console on.
+4. Sets up Auto Fan on the IT8728F: fans follow the hard drives, SSDs are left out.
+5. Adds `consoleblank=0` to the default boot entry.
+6. Adds a UEFI boot entry for the SSD, puts it first, and copies a `startup.nsh` to the SSD's EFI
+   partition. If the board ever falls back to the UEFI Shell, it boots Unraid by itself.
+7. Sets the AS7004T case icon on the Dashboard.
+
+It keeps a `.pre-as7004t` copy of every file it changes, and running it again updates its own lines
+instead of adding them twice. Options: `--skip-boot` (leave the boot entries alone), `--no-icon`,
+`--force` (run on a board that doesn't report itself as an AS7004T).
+
+Reboot once afterwards. Then:
+
+- **Fans:** Settings → Fan Auto Control shows the settings. Defaults: off below 35 °C, full at 45 °C,
+  minimum PWM 60, checked every 2 minutes.
+- **Acknowledge old SMART warnings** on the Dashboard (the thumbs-down icon → Acknowledge). An
+  unacknowledged warning makes the HDD LED blink fast.
+
+## The front panel
+
+| Part | Behaviour |
+|---|---|
+| **LCD** | Pages rotate every 5 seconds: hostname and IP, array state, CPU and hottest disk temperature, fan speed. The screen stays on. |
+| **Buttons** | Enter opens the menu. **Info**: each status page on demand. **System**: Shutdown and Restart, each asks to confirm. |
+| **HDD LED** | Solid: array started, healthy, idle. 2 Hz: disks busy. 1 Hz slow: array stopped, booting or shutting down. 4 Hz fast: a disk error, missing disk, pool fault or unacknowledged SMART warning. |
+| **Power LED** | Wired to the power circuit; always on while the NAS is on. |
+| **Network LEDs** | Driven by the network chips: top = LAN 1 (eth0), bottom = LAN 2 (eth1). Show link and activity. |
+
+Hardware details, measurements and how each part was found are in [docs/hardware.md](docs/hardware.md).
+
+## Building
+
+The [Build installer](.github/workflows/build.yml) action checks every Monday for a new release of the
+[Unraid Installer](https://github.com/unraid/bootable-unraid-installer/releases). When there is one, it
+builds the stick image and the post-install package and publishes them as a release named
+`unraid-<version>`. Run it by hand from the **Actions** tab to build now.
+
+To build on your own Linux machine:
+
+```bash
+sudo installer/build-installer.sh                    # latest Installer, online image
+sudo installer/build-installer.sh --version 7.4.0    # a given version
+sudo installer/build-installer.sh --image ~/Downloads/unraid-installer-7.4.0-bundled.img.zip
+openlcmd/build.sh dist                               # needs Go
+```
+
+`--image` patches an image you downloaded yourself, for example the **bundled** Installer, which carries
+Unraid OS on the stick and needs no network during the install. The releases here use the **online**
+Installer, which contains no Unraid OS files; Unraid OS is downloaded from Lime Technology during the
+install.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `installer/build-installer.sh` | Builds the AS7004T stick image from an official Unraid Installer release |
+| `openlcmd/` | `openlcmd.patch` and `build.sh`: the LCD daemon, built from mafredri/lcm plus this patch |
+| `postinstall/as7004t-setup.sh` | Hardware setup on the installed NAS |
+| `postinstall/files/` | `start.sh` for the LCD daemon, the internal-boot `startup.nsh`, the case icon |
+| `docs/hardware.md` | Board, LCD, buttons, LEDs, fans, BIOS and boot notes |
+| `.github/workflows/build.yml` | The automatic build |
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Blinking cursor, top left, after picking the stick | That's the official Installer's GRUB. Use this repo's image and start it from **Internal Shell**. |
+| `ENOFLASH3` / `ENOFLASH4` | The license stick isn't MBR + FAT32 labeled `UNRAID`. Repartition it. |
+| NAS stops at `Shell>` after a BIOS reset | Type `fs0:` then `startup.nsh`, or re-run `as7004t-setup.sh` to restore the boot entry. |
+| Fans run at full speed | `lsmod | grep asustor_it87`. If it's missing, the platform driver plugin has no build for your Unraid kernel yet; update the plugin. |
+| Fans keep speeding up and slowing down | A drive sits right at the 35 °C threshold. SSDs are excluded by the setup script; exclude any other warm drive under Settings → Fan Auto Control. |
+| LCD shows nothing | `cat /var/log/openlcmd.log`, then `/boot/config/plugins/openlcmd/start.sh`. |
+| Drive names changed | Auto Fan's exclude list uses names like `sde`. Re-run the setup script or pick the SSD again in Fan Auto Control. |
+
+## Credits
+
+- **Unraid OS** and the **Unraid Installer** by [Lime Technology](https://unraid.net)
+  ([bootable-unraid-installer](https://github.com/unraid/bootable-unraid-installer), GPL-2.0).
+  Unraid OS itself is not redistributed here.
+- **lcm / openlcmd** by [Mathias Fredriksson (mafredri)](https://github.com/mafredri/lcm), MIT.
+  `openlcmd.patch` builds on it.
+- **asustor-platform-driver** (patched `asustor_it87`, LED blink control) by
+  [mafredri and contributors](https://github.com/mafredri/asustor-platform-driver), GPL.
+  The blink-mode research behind the HDD LED is from that project.
+- **asustor platform drivers plugin for Unraid** by [Terebi42](https://github.com/Terebi42/unraid-asustor-pfd).
+- **Dynamix System Autofan** by Bergware and gfjardim ([unraid/dynamix](https://github.com/unraid/dynamix)).
+- AS7004T port, installer, setup script, LCD pages, HDD LED and Auto Fan setup by [f3bandit](https://github.com/f3bandit).
+
+## License
+
+The scripts and docs in this repository are MIT licensed (see [LICENSE](LICENSE)). `openlcmd.patch` is a
+change to mafredri/lcm and is under that project's MIT license. The built installer image contains the
+Unraid Installer under its own license (GPL-2.0).

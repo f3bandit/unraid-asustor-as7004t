@@ -1,0 +1,656 @@
+diff --git a/cmd/openlcmd/led.go b/cmd/openlcmd/led.go
+new file mode 100644
+index 0000000..0bbdad8
+--- /dev/null
++++ b/cmd/openlcmd/led.go
+@@ -0,0 +1,198 @@
++package main
++
++// Front-panel HDD LED for the ASUSTOR AS7004T (AS70 series).
++//
++// On this board the HDD LED is wired to IT8728F GPIO 47, which the
++// firmware maps to GP LED blink channel 1. The asustor_it87 hwmon driver
++// exposes that channel as gpled1_blink (pin) and gpled1_blink_freq (mode).
++// Only the mode register is written here; the pin mapping is left as the
++// firmware set it unless it has been cleared.
++//
++// Modes used (see the driver's blink_freq_desc table):
++//   11 always on - array started, healthy, idle
++//    3 2 Hz      - disk activity
++//    1 1 Hz      - array stopped / starting (firmware default)
++//    0 4 Hz      - disk error, missing disk, pool fault or unacknowledged SMART warning
++
++import (
++	"bufio"
++	"context"
++	"log"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"time"
++)
++
++const (
++	ledPin       = 47
++	ledOn        = 11
++	ledActivity  = 3
++	ledStopped   = 1
++	ledError     = 0
++	ledPollEvery = time.Second
++)
++
++// readIniSections parses an Unraid ini file with [section] headers.
++func readIniSections(path string) map[string]map[string]string {
++	out := map[string]map[string]string{}
++	f, err := os.Open(path)
++	if err != nil {
++		return out
++	}
++	defer f.Close()
++	sec := ""
++	s := bufio.NewScanner(f)
++	for s.Scan() {
++		line := strings.TrimSpace(s.Text())
++		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
++			sec = strings.Trim(line, `[]"`)
++			if out[sec] == nil {
++				out[sec] = map[string]string{}
++			}
++			continue
++		}
++		k, v, ok := strings.Cut(line, "=")
++		if !ok {
++			continue
++		}
++		if out[sec] == nil {
++			out[sec] = map[string]string{}
++		}
++		out[sec][strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
++	}
++	return out
++}
++
++// arrayFault reports a problem with any assigned disk or pool, or a SMART
++// warning that has not been acknowledged in the web UI.
++func arrayFault() bool {
++	for _, d := range readIniSections("/var/local/emhttp/disks.ini") {
++		if d["device"] == "" || strings.HasPrefix(d["status"], "DISK_NP") {
++			continue // empty slot (e.g. no parity drive)
++		}
++		if d["status"] != "DISK_OK" {
++			return true
++		}
++		if n, _ := strconv.Atoi(d["numErrors"]); n > 0 {
++			return true
++		}
++		if c := d["color"]; strings.HasPrefix(c, "red") || strings.HasPrefix(c, "yellow") {
++			return true
++		}
++	}
++	mon := readIniSections("/var/local/emhttp/monitor.ini")
++	for _, st := range mon["poolsstatus"] {
++		if st != "" && st != "ONLINE" {
++			return true
++		}
++	}
++	warned := map[string]bool{}
++	acked := map[string]bool{}
++	for k, v := range mon["smart"] {
++		dev, attr, ok := strings.Cut(k, ".")
++		if !ok {
++			continue
++		}
++		if attr == "ack" {
++			acked[dev] = v == "true"
++		} else {
++			warned[dev] = true
++		}
++	}
++	for dev := range warned {
++		if !acked[dev] {
++			return true
++		}
++	}
++	return false
++}
++
++// diskIO returns the total sectors read and written by whole sd* disks.
++func diskIO() uint64 {
++	f, err := os.Open("/proc/diskstats")
++	if err != nil {
++		return 0
++	}
++	defer f.Close()
++	var total uint64
++	s := bufio.NewScanner(f)
++	for s.Scan() {
++		c := strings.Fields(s.Text())
++		if len(c) < 10 {
++			continue
++		}
++		name := c[2]
++		if !strings.HasPrefix(name, "sd") || strings.IndexAny(name[2:], "0123456789") >= 0 {
++			continue // partitions and non-SATA devices
++		}
++		r, _ := strconv.ParseUint(c[5], 10, 64)
++		w, _ := strconv.ParseUint(c[9], 10, 64)
++		total += r + w
++	}
++	return total
++}
++
++// runHDDLed drives the HDD LED until ctx ends, then hands it back in the
++// firmware's slow-blink state.
++func runHDDLed(ctx context.Context) {
++	dir := hwmonDir("it8728")
++	if dir == "" {
++		log.Println("hdd led: it8728 hwmon not found, LED control disabled")
++		return
++	}
++	pinFile := filepath.Join(dir, "gpled1_blink")
++	modeFile := filepath.Join(dir, "gpled1_blink_freq")
++	if p, ok := readInt(pinFile); !ok {
++		log.Println("hdd led: gpled1_blink not available, LED control disabled")
++		return
++	} else if p != ledPin {
++		if err := os.WriteFile(pinFile, []byte(strconv.Itoa(ledPin)), 0); err != nil {
++			log.Printf("hdd led: mapping pin %d: %v", ledPin, err)
++			return
++		}
++	}
++
++	current := -1
++	set := func(mode int) {
++		if mode == current {
++			return
++		}
++		if err := os.WriteFile(modeFile, []byte(strconv.Itoa(mode)), 0); err != nil {
++			log.Printf("hdd led: set mode %d: %v", mode, err)
++			return
++		}
++		current = mode
++	}
++	defer func() {
++		current = -1
++		set(ledStopped)
++	}()
++
++	last := diskIO()
++	t := time.NewTicker(ledPollEvery)
++	defer t.Stop()
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case <-t.C:
++		}
++		io := diskIO()
++		active := io != last
++		last = io
++
++		v := readIni("/var/local/emhttp/var.ini")
++		switch {
++		case arrayFault():
++			set(ledError)
++		case v["mdState"] != "STARTED":
++			set(ledStopped)
++		case active:
++			set(ledActivity)
++		default:
++			set(ledOn)
++		}
++	}
++}
+diff --git a/cmd/openlcmd/main.go b/cmd/openlcmd/main.go
+index eac4d33..370ff06 100644
+--- a/cmd/openlcmd/main.go
++++ b/cmd/openlcmd/main.go
+@@ -5,6 +5,7 @@ import (
+ 	"flag"
+ 	"log"
+ 	"os"
++	"os/exec"
+ 	"os/signal"
+ 	"strings"
+ 	"syscall"
+@@ -27,6 +28,8 @@ func main() {
+ 	debug := flag.Bool("debug", false, "Enable debug logging")
+ 	enableSystemd := flag.Bool("systemd", false, "Runs in systemd mode (removes timestamps from logging)")
+ 	enableUinput := flag.Bool("uinput", false, "Relay button presses via uinput virtual keyboard (/devices/virtual/input)")
++	timeout := flag.Duration("timeout", 0, "Turn the display off after this long without activity (0 = always on)")
++	rotate := flag.Duration("rotate", 5*time.Second, "Time each status page stays on the home screen")
+ 
+ 	flag.Parse()
+ 
+@@ -62,45 +65,48 @@ func main() {
+ 		defer kbd.Close()
+ 	}
+ 
++	monitor.ActivityTimeout = *timeout
+ 	mon := monitor.New(ctx, program, m, kbd)
+ 	defer mon.Close()
+ 
+-	mon.SetHome(func(ctx context.Context) error {
+-		hostname, err := os.Hostname()
+-		if err != nil {
+-			hostname = "Unknown"
+-			log.Printf("hostname check failed: %v", err)
+-		}
+-
+-		ipaddr := "0.0.0.0"
+-		netif, err := net.InterfacesWithContext(ctx)
+-		if err != nil {
+-			return err
+-		}
+-		for _, i := range netif {
+-			if i.Name == "lo" || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "docker") || strings.HasPrefix(i.Name, "veth") {
+-				continue
+-			}
+-			if len(i.Addrs) == 0 {
+-				continue
+-			}
+-			// Addresses are in CIDR notation (e.g. 192.168.100.100/24),
+-			// which can exceed the 16 character display width. Show
+-			// the first IPv4 address without the prefix length.
+-			for _, a := range i.Addrs {
+-				ip := strings.SplitN(a.Addr, "/", 2)[0]
+-				if !strings.Contains(ip, ":") {
+-					ipaddr = ip
+-					break
+-				}
+-			}
+-		}
++	ledDone := make(chan struct{})
++	go func() { runHDDLed(ctx); close(ledDone) }()
++	defer func() { cancel(); <-ledDone }()
+ 
+-		setDisplay(mon, lcm.DisplayTop, 0, hostname)
+-		setDisplay(mon, lcm.DisplayBottom, 0, ipaddr)
++	dt := &diskTemps{}
++	pages := []func() (string, string){
++		func() (string, string) { return hostIP(ctx) },
++		arrayLines,
++		func() (string, string) { return tempLines(dt) },
++		func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() },
++	}
++	var page int
++	show := func(p func() (string, string)) {
++		top, bottom := p()
++		setDisplay(mon, lcm.DisplayTop, 0, top)
++		setDisplay(mon, lcm.DisplayBottom, 0, bottom)
++	}
++	// Always switch the panel on at start: a previous run (or the
++	// stock lcmd timeout) may have left it off.
++	send(mon, lcm.DisplayOn)
+ 
++	mon.SetHome(func(ctx context.Context) error {
++		show(pages[page%len(pages)])
+ 		return nil
+ 	})
++	go func() {
++		t := time.NewTicker(*rotate)
++		defer t.Stop()
++		for {
++			select {
++			case <-ctx.Done():
++				return
++			case <-t.C:
++				page++
++				mon.RefreshHome()
++			}
++		}
++	}()
+ 
+ 	mon.SetMenu(
+ 		monitor.MenuItem{
+@@ -109,12 +115,26 @@ func main() {
+ 				{
+ 					Name: "Info",
+ 					SubMenu: []monitor.MenuItem{
+-						{
+-							Name: "WIP",
+-							Func: func(ctx context.Context) error {
+-								return nil
+-							},
+-						},
++						{Name: "Network", Func: func(ctx context.Context) error {
++							show(func() (string, string) { return hostIP(ctx) })
++							time.Sleep(4 * time.Second)
++							return nil
++						}},
++						{Name: "Array", Func: func(context.Context) error {
++							show(arrayLines)
++							time.Sleep(4 * time.Second)
++							return nil
++						}},
++						{Name: "Temperatures", Func: func(context.Context) error {
++							show(func() (string, string) { return tempLines(dt) })
++							time.Sleep(4 * time.Second)
++							return nil
++						}},
++						{Name: "Fan", Func: func(ctx context.Context) error {
++							show(func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() })
++							time.Sleep(4 * time.Second)
++							return nil
++						}},
+ 					},
+ 				},
+ 				{
+@@ -124,20 +144,18 @@ func main() {
+ 							Name:    "Shutdown",
+ 							Confirm: true,
+ 							Func: func(ctx context.Context) error {
+-								// if mon.Confirm(ctx, "Are you sure?") {
+-								// 	setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
+-								// 	setDisplay(mon, lcm.DisplayBottom, 0, "")
+-								// 	return exec.Command("/usr/sbin/shutdown", "-h", "now").Run()
+-								// }
+-								// mon.Back()
+-								return nil
++								setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
++								setDisplay(mon, lcm.DisplayBottom, 0, "")
++								return exec.Command("/sbin/poweroff").Start()
+ 							},
+ 						},
+ 						{
+ 							Name:    "Restart",
+ 							Confirm: true,
+ 							Func: func(ctx context.Context) error {
+-								return nil
++								setDisplay(mon, lcm.DisplayTop, 0, "Restarting...")
++								setDisplay(mon, lcm.DisplayBottom, 0, "")
++								return exec.Command("/sbin/reboot").Start()
+ 							},
+ 						},
+ 					},
+@@ -162,6 +180,34 @@ func main() {
+ 	<-ctx.Done()
+ }
+ 
++func hostIP(ctx context.Context) (string, string) {
++	hostname, err := os.Hostname()
++	if err != nil {
++		hostname = "Unknown"
++		log.Printf("hostname check failed: %v", err)
++	}
++	ipaddr := "0.0.0.0"
++	netif, err := net.InterfacesWithContext(ctx)
++	if err != nil {
++		return hostname, ipaddr
++	}
++	for _, i := range netif {
++		if i.Name == "lo" || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "docker") ||
++			strings.HasPrefix(i.Name, "veth") || strings.HasPrefix(i.Name, "tailscale") || strings.HasPrefix(i.Name, "virbr") {
++			continue
++		}
++		// Addresses are in CIDR notation; show the first IPv4 address
++		// without the prefix length so it fits the 16 character display.
++		for _, a := range i.Addrs {
++			ip := strings.SplitN(a.Addr, "/", 2)[0]
++			if !strings.Contains(ip, ":") {
++				return hostname, ip
++			}
++		}
++	}
++	return hostname, ipaddr
++}
++
+ func send(m *monitor.Monitor, b lcm.Message) {
+ 	err := m.Send(b)
+ 	if err != nil {
+diff --git a/cmd/openlcmd/monitor/menu.go b/cmd/openlcmd/monitor/menu.go
+index 282d75f..e929467 100644
+--- a/cmd/openlcmd/monitor/menu.go
++++ b/cmd/openlcmd/monitor/menu.go
+@@ -27,6 +27,10 @@ func newMenu(lcm *lcm.LCM, home UpdateDisplayFunc, item MenuItem) *menu {
+ 	return m
+ }
+ 
++func (m *menu) atHome() bool {
++	return m.state.item == nil
++}
++
+ func (m *menu) close() {
+ 	m.state = menuState{}
+ 	m.draw()
+diff --git a/cmd/openlcmd/monitor/monitor.go b/cmd/openlcmd/monitor/monitor.go
+index 75dcd6d..b6acacf 100644
+--- a/cmd/openlcmd/monitor/monitor.go
++++ b/cmd/openlcmd/monitor/monitor.go
+@@ -9,7 +9,9 @@ import (
+ 	"github.com/mafredri/lcm"
+ )
+ 
+-const activityTimeout = 15 * time.Second
++// ActivityTimeout turns the display off after this long without activity.
++// Zero or negative keeps the display on permanently.
++var ActivityTimeout = 15 * time.Second
+ 
+ type UpdateDisplayFunc func(context.Context) error
+ 
+@@ -82,12 +84,22 @@ func (m *Monitor) idle() {
+ 
+ 	<-m.actC
+ 
++	if ActivityTimeout <= 0 {
++		for {
++			select {
++			case <-m.ctx.Done():
++				return
++			case <-m.actC:
++			}
++		}
++	}
++
+ 	for {
+ 		select {
+ 		case <-m.ctx.Done():
+ 			return
+ 		case <-m.actC:
+-		case <-time.After(activityTimeout):
++		case <-time.After(ActivityTimeout):
+ 			m.off = true
+ 			m.send(lcm.DisplayOff)
+ 			m.send(lcm.DisplayStatus)
+@@ -172,6 +184,19 @@ func (m *Monitor) PowerCycle() {
+ 	}
+ }
+ 
++// RefreshHome redraws the home screen if no menu is open and the
++// display is on.
++func (m *Monitor) RefreshHome() {
++	if m.off || m.menu == nil || !m.menu.atHome() {
++		return
++	}
++	if m.home != nil {
++		if err := m.home(m.ctx); err != nil {
++			log.Println(err)
++		}
++	}
++}
++
+ func (m *Monitor) Close() error {
+ 	m.cancel()
+ 	return nil
+diff --git a/cmd/openlcmd/status.go b/cmd/openlcmd/status.go
+new file mode 100644
+index 0000000..c3fb359
+--- /dev/null
++++ b/cmd/openlcmd/status.go
+@@ -0,0 +1,175 @@
++package main
++
++// Status readers for Unraid on ASUSTOR hardware. Everything here reads
++// Unraid's state files and hwmon sensors; disks are queried with
++// smartctl -n standby so spun-down drives are never woken.
++
++import (
++	"bufio"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++)
++
++func readIni(path string) map[string]string {
++	out := map[string]string{}
++	f, err := os.Open(path)
++	if err != nil {
++		return out
++	}
++	defer f.Close()
++	s := bufio.NewScanner(f)
++	for s.Scan() {
++		k, v, ok := strings.Cut(s.Text(), "=")
++		if !ok {
++			continue
++		}
++		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
++	}
++	return out
++}
++
++func readInt(path string) (int, bool) {
++	b, err := os.ReadFile(path)
++	if err != nil {
++		return 0, false
++	}
++	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
++	return n, err == nil
++}
++
++// hwmonDir returns the hwmon directory whose name matches.
++func hwmonDir(name string) string {
++	dirs, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
++	for _, d := range dirs {
++		b, err := os.ReadFile(filepath.Join(d, "name"))
++		if err == nil && strings.TrimSpace(string(b)) == name {
++			return d
++		}
++	}
++	return ""
++}
++
++func arrayLines() (string, string) {
++	v := readIni("/var/local/emhttp/var.ini")
++	state := v["mdState"]
++	if state == "" {
++		state = "unknown"
++	}
++	top := "Array " + strings.ToLower(state)
++	bottom := fmt.Sprintf("%s disks", v["mdNumDisks"])
++	if d := v["mdNumDisabled"]; d != "" && d != "0" {
++		bottom = fmt.Sprintf("%s disabled!", d)
++	}
++	if r := v["mdResync"]; r != "" && r != "0" {
++		pos, _ := strconv.ParseFloat(v["mdResyncPos"], 64)
++		size, _ := strconv.ParseFloat(r, 64)
++		if size > 0 {
++			bottom = fmt.Sprintf("Sync %.1f%%", pos/size*100)
++		}
++	}
++	return top, bottom
++}
++
++func cpuTemp() (int, bool) {
++	d := hwmonDir("coretemp")
++	if d == "" {
++		return 0, false
++	}
++	best := 0
++	ok := false
++	files, _ := filepath.Glob(filepath.Join(d, "temp*_input"))
++	for _, f := range files {
++		if t, k := readInt(f); k && t/1000 > best {
++			best, ok = t/1000, true
++		}
++	}
++	return best, ok
++}
++
++func fanLine() string {
++	d := hwmonDir("it8728")
++	if d == "" {
++		return "Fan n/a"
++	}
++	rpm, ok1 := readInt(filepath.Join(d, "fan1_input"))
++	pwm, ok2 := readInt(filepath.Join(d, "pwm1"))
++	switch {
++	case ok1 && ok2:
++		return fmt.Sprintf("Fan %drpm %d%%", rpm, pwm*100/255)
++	case ok1:
++		return fmt.Sprintf("Fan %d rpm", rpm)
++	}
++	return "Fan n/a"
++}
++
++// diskTemps caches the hottest SATA drive temperature, refreshed at most
++// once a minute.
++type diskTemps struct {
++	mu      sync.Mutex
++	at      time.Time
++	hottest int
++	asleep  int
++	total   int
++}
++
++func (d *diskTemps) get() (hottest, asleep, total int) {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	if time.Since(d.at) < time.Minute && !d.at.IsZero() {
++		return d.hottest, d.asleep, d.total
++	}
++	d.at = time.Now()
++	d.hottest, d.asleep, d.total = 0, 0, 0
++	out, err := exec.Command("lsblk", "-dno", "NAME,TRAN").Output()
++	if err != nil {
++		return 0, 0, 0
++	}
++	for _, l := range strings.Split(string(out), "\n") {
++		f := strings.Fields(l)
++		if len(f) != 2 || f[1] != "sata" {
++			continue
++		}
++		d.total++
++		res, err := exec.Command("smartctl", "-n", "standby", "-A", "/dev/"+f[0]).Output()
++		if err != nil && len(res) == 0 {
++			d.asleep++ // exit code 2 with no output: drive in standby
++			continue
++		}
++		if strings.Contains(string(res), "STANDBY") {
++			d.asleep++
++			continue
++		}
++		for _, line := range strings.Split(string(res), "\n") {
++			c := strings.Fields(line)
++			if len(c) >= 10 && (c[0] == "194" || c[0] == "190") {
++				if t, err := strconv.Atoi(c[9]); err == nil && t > d.hottest {
++					d.hottest = t
++				}
++				break
++			}
++		}
++	}
++	return d.hottest, d.asleep, d.total
++}
++
++func tempLines(dt *diskTemps) (string, string) {
++	top := "CPU n/a"
++	if t, ok := cpuTemp(); ok {
++		top = fmt.Sprintf("CPU %dC", t)
++	}
++	h, asleep, total := dt.get()
++	bottom := "Disks n/a"
++	switch {
++	case total > 0 && asleep == total:
++		bottom = "Disks asleep"
++	case h > 0:
++		bottom = fmt.Sprintf("Disk max %dC", h)
++	}
++	return top, bottom
++}

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.nsh -text
+*.patch -text
+*.png binary

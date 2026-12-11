@@ -1,0 +1,106 @@
+name: Build installer
+
+# Checks once a week for a new Unraid Installer release and, when there is one,
+# builds the AS7004T boot stick image and the post-install package for it.
+# Run it by hand from the Actions tab to build now; tick "force" to rebuild a
+# version that already has a release.
+on:
+  schedule:
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Unraid Installer version (blank = latest)"
+        required: false
+        default: ""
+      force:
+        description: "Rebuild even if this version already has a release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installer
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find the Unraid Installer version
+        id: ver
+        run: |
+          set -euo pipefail
+          v="${{ inputs.version }}"
+          if [ -z "$v" ]; then
+            tag=$(gh api repos/unraid/bootable-unraid-installer/releases/latest --jq .tag_name)
+            v="${tag#Installer-}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "unraid-$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "${{ inputs.force }}" != "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Release unraid-$v already exists; nothing to do."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.ver.outputs.build == 'true'
+
+      - uses: actions/setup-go@v5
+        if: steps.ver.outputs.build == 'true'
+        with:
+          go-version: "1.22"
+          cache: false
+
+      - name: Build openlcmd
+        if: steps.ver.outputs.build == 'true'
+        run: bash openlcmd/build.sh dist
+
+      - name: Build the installer image
+        if: steps.ver.outputs.build == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip unzip gdisk dosfstools
+          sudo bash installer/build-installer.sh --version "${{ steps.ver.outputs.version }}" --out dist
+          sudo chown -R "$(id -u):$(id -g)" dist
+
+      - name: Package the post-install files
+        if: steps.ver.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          pkg=dist/as7004t-postinstall
+          mkdir -p "$pkg/files"
+          cp postinstall/as7004t-setup.sh "$pkg/"
+          cp postinstall/files/* "$pkg/files/"
+          cp dist/openlcmd "$pkg/files/openlcmd"
+          chmod +x "$pkg/as7004t-setup.sh" "$pkg/files/openlcmd" "$pkg/files/start.sh"
+          tar -C dist -czf dist/as7004t-postinstall.tar.gz as7004t-postinstall
+          (cd dist && sha256sum as7004t-postinstall.tar.gz openlcmd > postinstall.sha256)
+
+      - name: Publish the release
+        if: steps.ver.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          v="${{ steps.ver.outputs.version }}"
+          tag="unraid-$v"
+          cat > notes.md <<EOF
+          AS7004T boot stick and post-install files for the Unraid Installer $v
+          (https://github.com/unraid/bootable-unraid-installer/releases/tag/Installer-$v).
+
+          - as7004t-unraid-installer-$v-online.img.zip: write to a USB stick (Rufus in DD mode, balenaEtcher or dd).
+            The installer downloads Unraid OS $v during the install, so the NAS needs network access.
+          - as7004t-postinstall.tar.gz: run on the NAS after the install. See the README.
+          EOF
+          sed -i 's/^          //' notes.md
+          files="dist/as7004t-unraid-installer-$v-online.img.zip dist/as7004t-unraid-installer-$v-online.img.zip.sha256 dist/as7004t-postinstall.tar.gz dist/postinstall.sha256"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" $files --title "Unraid $v for the AS7004T" --notes-file notes.md --latest
+          fi
