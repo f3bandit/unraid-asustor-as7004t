@@ -149,11 +149,13 @@ Shutdown, Restart), the HDD LED and a quiet fan curve, with a settings page unde
 It needs the **asustor Platform Drivers** plugin by Terebi42 (from Apps) for the `asustor_it87` driver;
 without it the LCD and buttons still work, and the settings page says that fan and LED control are off.
 
-Install it from **Plugins → Install Plugin** with:
+Install it from **Apps** (search AS7004T) once it is listed there, or from **Plugins → Install Plugin** with:
 
 ```
 https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/tools/as7004t.tools.plg
 ```
+
+After installing, its icon under **Plugins** opens the settings page.
 
 It replaces the go-file lines from earlier setups that started `openlcmd` and the fan curve: when it
 finds them it comments them out (the go file is saved first as `go.pre-as7004t-tools`). Use its fan

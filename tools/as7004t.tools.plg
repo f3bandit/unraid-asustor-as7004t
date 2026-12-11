@@ -2,17 +2,20 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "as7004t.tools">
 <!ENTITY author    "f3bandit">
-<!ENTITY version   "2026.12.11">
+<!ENTITY version   "2026.12.11a">
 <!ENTITY github    "f3bandit/unraid-asustor-as7004t">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
 <!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
-<!ENTITY pkgSHA    "ab386d92fe902d9876adc9079bbe2b0cfeb720ea8f61a82727b162477b4b6bf6">
+<!ENTITY pkgSHA    "d41a8ead199e466ba19de5a8d71834a005ea5bbc5e868e6a81ec10e3c0043475">
 <!ENTITY pkg       "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
-<PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
+<PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" launch="Settings/AS7004TTools" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
 
 <CHANGES>
+### 2026.12.11a
+- Fix: the settings page showed nothing (the webGUI's Markdown pass broke its code); now plain HTML.
+
 ### 2026.12.11
 - First release: LCD status pages and screen timeout, front buttons with Shutdown/Restart, HDD LED,
   and the AS7004T fan curve in one plugin, with a settings page under Settings, User Utilities.
