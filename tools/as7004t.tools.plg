@@ -2,17 +2,22 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "as7004t.tools">
 <!ENTITY author    "f3bandit">
-<!ENTITY version   "2026.12.11a">
+<!ENTITY version   "2026.12.15">
 <!ENTITY github    "f3bandit/unraid-asustor-as7004t">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
 <!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
-<!ENTITY pkgSHA    "d41a8ead199e466ba19de5a8d71834a005ea5bbc5e868e6a81ec10e3c0043475">
+<!ENTITY pkgSHA    "d58a99ebcac7e0178457bbca1785d967214e632239829995d4220cf0185e1c5a">
 <!ENTITY pkg       "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" launch="Settings/AS7004TTools" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
 
 <CHANGES>
+### 2026.12.15
+- CPU clock cap (on by default: 2600 MHz, turbo off) so a CPU rated higher than the factory Core i3-4330
+  can no longer overload the board's CPU power circuit and reset the NAS under heavy all-core load.
+  On/off setting with a warning when it is off; live CPU status on the settings page.
+
 ### 2026.12.11a
 - Fix: the settings page showed nothing (the webGUI's Markdown pass broke its code); now plain HTML.
 

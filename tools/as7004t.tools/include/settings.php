@@ -39,3 +39,21 @@ function as7004t_number($name, $s, $min, $max) {
   $v = htmlspecialchars($s[$name] ?? '');
   return '<input type="number" name="' . $name . '" min="' . $min . '" max="' . $max . '" value="' . $v . '" class="narrow">';
 }
+
+function as7004t_cpu() {
+  $d = '/sys/devices/system/cpu';
+  $c = ['max' => '-', 'turbo' => '-', 'watts' => '-', 'model' => '-'];
+  $m = @file_get_contents("$d/cpu0/cpufreq/scaling_max_freq");
+  if ($m !== false) $c['max'] = round(intval($m) / 1000);
+  $t = @file_get_contents("$d/intel_pstate/no_turbo");
+  if ($t !== false) $c['turbo'] = trim($t) === '1' ? _('off') : _('on');
+  if (preg_match('/^model name\s*:\s*(.+)$/m', (string)@file_get_contents('/proc/cpuinfo'), $mm)) $c['model'] = trim($mm[1]);
+  $e = '/sys/class/powercap/intel-rapl:0/energy_uj';
+  $e1 = @file_get_contents($e);
+  if ($e1 !== false) {
+    usleep(250000);
+    $e2 = @file_get_contents($e);
+    if ($e2 !== false && intval($e2) >= intval($e1)) $c['watts'] = round((intval($e2) - intval($e1)) / 250000, 1);
+  }
+  return $c;
+}

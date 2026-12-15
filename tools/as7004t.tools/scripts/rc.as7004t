@@ -1,6 +1,6 @@
 #!/bin/bash
 # AS7004T Front panel tools: start, stop or restart the LCD/buttons/HDD LED daemon (openlcmd)
-# and the fan curve, with the settings from the plugin's settings page.
+# and the fan curve, and apply the CPU clock cap, with the settings from the plugin's settings page.
 # Copyright (C) 2026 f3bandit. MIT License.
 PLG=/usr/local/emhttp/plugins/as7004t.tools
 CFG=/boot/config/plugins/as7004t.tools/as7004t.tools.cfg
@@ -48,9 +48,41 @@ fan_stop() {
   for _ in $(seq 60); do pgrep -f as7004t-fan.sh >/dev/null || return 0; sleep 0.5; done
 }
 
+# CPU clock cap. The AS7004T shipped with a Core i3-4330 (54 W); a higher-rated chip swapped in, such as
+# the 84 W i5-4570 or i7-4790, can pull more under heavy all-core AVX2 work (e.g. Plex credits detection)
+# than the board's CPU power circuit delivers, and the NAS resets. Capping the clock caps that draw.
+# The cap stays in place when the plugin's services stop; a reboot without the plugin clears it.
+cpu_apply() {
+  local d=/sys/devices/system/cpu c mhz=${CPU_MAX_MHZ:-2600} turbo=0 khz lo hi
+  [[ -r $d/cpu0/cpufreq/cpuinfo_max_freq ]] || { log "CPU cap: no cpufreq driver, nothing set"; return 0; }
+  lo=$(<$d/cpu0/cpufreq/cpuinfo_min_freq)
+  if [[ $CPU_CAP == yes ]]; then
+    [[ $mhz =~ ^[0-9]+$ ]] || mhz=2600
+    [[ $CPU_TURBO == yes ]] && turbo=1
+  else
+    turbo=1
+  fi
+  # turbo first: with turbo off the driver reports the base clock as the highest it can set
+  if [[ -w $d/intel_pstate/no_turbo ]]; then echo $(( 1 - turbo )) > $d/intel_pstate/no_turbo
+  elif [[ -w $d/cpufreq/boost ]]; then echo $turbo > $d/cpufreq/boost; fi
+  hi=$(<$d/cpu0/cpufreq/cpuinfo_max_freq)
+  if [[ $CPU_CAP == yes ]]; then
+    khz=$(( mhz * 1000 )); (( khz < lo )) && khz=$lo; (( khz > hi )) && khz=$hi
+  else
+    khz=$hi
+  fi
+  for c in $d/cpu[0-9]*/cpufreq/scaling_max_freq; do echo $khz > $c; done
+  if [[ $CPU_CAP == yes ]]; then log "CPU cap: max $(( khz / 1000 )) MHz, turbo $([[ $turbo == 1 ]] && echo on || echo off)"
+  else
+    log "CPU cap off: max $(( khz / 1000 )) MHz, turbo on"
+    grep -q 'i3-4330' /proc/cpuinfo || log "WARNING: CPU cap is off with a CPU other than the factory Core i3-4330; heavy all-core load (e.g. Plex credits detection) may reset the NAS"
+  fi
+}
+
 case "$1" in
   start)
     load_cfg
+    cpu_apply
     driver_ok || log "asustor_it87 driver not loaded: install Terebi42's asustor Platform Drivers plugin; fan and HDD LED control are off"
     lcd_stop; fan_stop
     lcd_start
@@ -61,6 +93,7 @@ case "$1" in
   status)
     pgrep -x openlcmd >/dev/null && echo "openlcmd: running" || echo "openlcmd: stopped"
     pgrep -f as7004t-fan.sh >/dev/null && echo "fan curve: running" || echo "fan curve: stopped"
+    echo "cpu: max $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null || echo 0) / 1000 )) MHz, no_turbo $(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || echo -)"
     ;;
   *) echo "usage: $0 start|stop|restart|status"; exit 1 ;;
 esac

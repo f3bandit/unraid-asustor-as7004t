@@ -11,6 +11,7 @@ Markdown="false"
 require_once '/usr/local/emhttp/plugins/as7004t.tools/include/settings.php';
 $at = as7004t_settings();
 $at_st = as7004t_status();
+$at_cpu = as7004t_cpu();
 ?>
 <?if (!$at_st['driver']):?>
 <p class="notice">_(The asustor_it87 driver is not loaded, so fan and HDD LED control are off. Install the asustor Platform Drivers plugin by Terebi42 from Apps, then reboot)_.</p>
@@ -22,6 +23,7 @@ $at_st = as7004t_status();
 <input type="hidden" name="#arg[1]" value="restart">
 
 <dl><dt>_(Status)_:</dt><dd>_(LCD)_ <?=as7004t_state($at_st['lcd'])?> &nbsp;·&nbsp; _(Fan curve)_ <?=as7004t_state($at_st['fan'])?> &nbsp;·&nbsp; _(Fan)_ <?=htmlspecialchars($at_st['rpm'])?> rpm</dd></dl>
+<dl><dt>_(CPU)_:</dt><dd><?=htmlspecialchars($at_cpu['model'])?> &nbsp;·&nbsp; _(max)_ <?=htmlspecialchars($at_cpu['max'])?> MHz &nbsp;·&nbsp; _(turbo)_ <?=htmlspecialchars($at_cpu['turbo'])?> &nbsp;·&nbsp; _(package now)_ <?=htmlspecialchars($at_cpu['watts'])?> W</dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-desktop title"></i>_(LCD screen)_</span></div>
 <dl><dt>_(Turn the screen off after)_:</dt><dd><?=as7004t_number('LCD_TIMEOUT', $at, 0, 1440)?> _(minutes without a button press (0 = always on))_</dd></dl>
@@ -49,6 +51,16 @@ $at_st = as7004t_status();
 <dl><dt>_(CPU: start speeding up at)_:</dt><dd><?=as7004t_number('FAN_CPU_LOW', $at, 30, 100)?> °C</dd></dl>
 <dl><dt>_(CPU: full speed at)_:</dt><dd><?=as7004t_number('FAN_CPU_HIGH', $at, 31, 100)?> °C</dd></dl>
 <dl><dt>_(Check temperatures every)_:</dt><dd><?=as7004t_number('FAN_INTERVAL', $at, 5, 300)?> _(seconds)_</dd></dl>
+
+<div class="title"><span class="left"><i class="fa fa-microchip title"></i>_(CPU clock cap)_</span></div>
+<?if (($at['CPU_CAP'] ?? 'yes') !== 'yes' && stripos($at_cpu['model'], 'i3-4330') === false):?>
+<p class="notice">_(The CPU clock cap is off. Installed CPU:)_ <?=htmlspecialchars($at_cpu['model'])?>. _(Heavy all-core work such as Plex credits detection can make it draw more than the board delivers, and the NAS will reset. Turn the cap back on unless this CPU is the factory Core i3-4330)_.</p>
+<?endif;?>
+<p>_(The AS7004T shipped with a Core i3-4330 (54 W, 3.5 GHz, no turbo). A higher-rated CPU swapped in, such as the 84 W Core i5-4570 or i7-4790, can draw more than the board's CPU power circuit delivers under heavy all-core work, and the NAS resets. The cap limits the clock so that cannot happen. Tested on an i5-4570: 2.6 GHz with turbo off held 10 minutes of full all-core AVX2 load and a full Plex credits detection; 3.0 GHz and stock clocks reset the NAS)_.</p>
+<p class="red-text"><b>_(Warning)_:</b> _(With the cap off, a CPU rated higher than the factory Core i3-4330 may reset the NAS under higher loads such as Plex credits detection. Only turn it off with the factory i3-4330 installed)_.</p>
+<dl><dt>_(Cap the CPU clock)_:</dt><dd><?=as7004t_yesno('CPU_CAP', $at)?> _(No: stock clocks and turbo; see the warning above)_</dd></dl>
+<dl><dt>_(Highest clock)_:</dt><dd><?=as7004t_number('CPU_MAX_MHZ', $at, 800, 4000)?> MHz _(2600 recommended for an 84 W CPU)_</dd></dl>
+<dl><dt>_(Turbo)_:</dt><dd><?=as7004t_yesno('CPU_TURBO', $at)?> _(Turbo raises the voltage and the draw; leave it off with an 84 W CPU)_</dd></dl>
 
 <dl><dt>&nbsp;</dt><dd><span class="inline-block">
 <input type="submit" name="#apply" value="_(Apply)_" disabled>
