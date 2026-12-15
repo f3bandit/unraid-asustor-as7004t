@@ -56,8 +56,17 @@ This repo's `openlcmd.patch` adds:
 - **Rotating status pages** (`-rotate 5s`): hostname and IP, array state from
   `/var/local/emhttp/var.ini`, CPU temperature and the hottest disk (read with `smartctl -n standby`, so
   sleeping disks stay asleep), fan speed and PWM.
-- **Menu:** Info (each page on demand), System → Shutdown / Restart (`/sbin/poweroff`, `/sbin/reboot`)
-  with confirmation.
+- **More pages:** array used and free space, Plex streams (asked from the local server with the token in its
+  `Preferences.xml`), custom text (ADM's custom display text, up to 64 characters). While the plugin's alert log has
+  alerts that are not cleared, the home screen shows only those.
+  Up and Down flip through the pages on the home screen. `openlcmd -dump` prints every page and Info screen.
+- **Menu** laid out like ADM's own LCD menu (whose daemon, `lcmd`, has Network, Storage, Temperature, Operation
+  and Configuration menus): Info → Alerts, Network (each interface's address and subnet mask), Storage (the array and
+  each disk), Temperature (CPU, the IT8728F's board sensors, each disk), Array state, Fan, Plex; System →
+  Spin down disks, Stop array, Start array (refused with a missing disk), Fan full speed for 5 minutes,
+  Shutdown / Restart (`/sbin/poweroff`, `/sbin/reboot`); Display → Screen off. Confirm prompts start on No.
+  ADM's Configuration menu (server name and IP address from the buttons) is left out: changing Unraid's
+  network from the panel could cut the NAS off.
 - **HDD LED control** (below).
 
 The upstream daemon also tries to power-cycle the panel through a GPIO line on other models. The log line
@@ -104,20 +113,36 @@ The fan is on the IT8728F's `pwm1` / `fan1_input`.
 
   | PWM | Speed |
   |---|---|
-  | 255 | ~2600 rpm |
+  | 255 | over 3300 rpm (still rising after 3 minutes) |
   | 40 | ~1370 rpm |
   | 30 | ~960 rpm |
   | 20 | ~540 rpm |
   | 0 | the fan spins **up** (~2080 rpm) |
 
-  Higher PWM is faster. The fan slows down gradually, so a reading taken a few seconds after lowering the
-  PWM is still high. Avoid PWM 0.
+  Higher PWM is faster. The speed changes gradually, about 35 rpm a second both up and down with the stock
+  fan, so a reading taken a few seconds after changing the PWM is far from where it ends up. Avoid PWM 0.
+  The plugin's **Measure my fan** waits at each step until the reading stops changing.
 
 - **Auto Fan settings** written by the setup script: minimum PWM 60, off below 35 °C, full at 45 °C,
   checked every 2 minutes. "Off" in Auto Fan means its minimum minus 30, here PWM 30 (~960 rpm), so the
   fan never stops.
 - **SSDs are excluded.** An SSD idles around 35–36 °C, right on the threshold, which made the fan speed up
   and slow down every couple of minutes.
+
+## Buzzer
+
+The board has a buzzer on the PC speaker. ADM's hardware library (`libdenlow`, `Intel_Milstead_Set_Buzzer`)
+programs PIT channel 2 for the tone (port `0x43` = `0xB6`, divisor to `0x42`) and switches it on and off with
+bits 0-1 of port `0x61`. Linux's `pcspkr` driver, built into Unraid's kernel, drives the same hardware as the
+input device `PC Speaker` (`/dev/input/eventN`): write `EV_SND`/`SND_TONE` events with the frequency in Hz, 0 to
+stop. `openlcmd -beep fail|hot|reset|once` plays the plugin's alarm patterns.
+
+## Infrared receiver
+
+The board's infrared receiver shows up as the ACPI device `ITE8704`, an ITE consumer IR controller.
+Linux drives it with `ite_cir`, which Unraid's kernel does not include (`rc-core` is there, the IR protocol
+decoders are not), so the remote does nothing under Unraid. Using it would need those modules built for
+each Unraid kernel, the way the asustor Platform Drivers plugin builds `asustor_it87`.
 
 ## Network
 

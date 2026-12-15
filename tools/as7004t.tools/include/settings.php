@@ -57,3 +57,12 @@ function as7004t_cpu() {
   }
   return $c;
 }
+
+/* CPU vulnerability mitigations: on in the running kernel? Does the configured setting differ
+ * (reboot pending)? Is there a boot configuration the setting can be written to? */
+function as7004t_mitigations($s) {
+  $running = !preg_match('/(^|\s)mitigations=off(\s|$)/', (string)@file_get_contents('/proc/cmdline'));
+  $want_on = ($s['CPU_MITIGATIONS'] ?? 'on') !== 'off';
+  return ['running' => $running, 'pending' => $running !== $want_on,
+          'bootcfg' => is_file('/boot/grub/grub.cfg') || is_file('/boot/syslinux/syslinux.cfg')];
+}

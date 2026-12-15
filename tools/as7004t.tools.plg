@@ -2,17 +2,42 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "as7004t.tools">
 <!ENTITY author    "f3bandit">
-<!ENTITY version   "2026.12.15b">
+<!ENTITY version   "2026.12.15c">
 <!ENTITY github    "f3bandit/unraid-asustor-as7004t">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
 <!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
-<!ENTITY pkgSHA    "8721943cbb44979e37726f5d18e88c625b479ae30e82700855722f79de87e2fc">
+<!ENTITY pkgSHA    "3a0f1b905d9cb92e5843a4711804e22e6ac6fa38803dd10114d50308ed91760f">
 <!ENTITY pkg       "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" launch="Settings/AS7004TTools" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
 
 <CHANGES>
+### 2026.12.15c
+- Fan guard: if the fan reads 0 rpm while driven (e.g. a Noctua below its rated minimum, or a dead
+  fan) its speed is raised until it spins, with a notification; 0 rpm at full speed is reported as failed.
+- Overheat failsafe: full fan speed and a notification past a CPU or drive limit (90 C / 55 C by default).
+- Alerts: fan stalled or failed, overheating, unexpected resets and disk problems Unraid reports go in an
+  alert log on the flash drive. While any alert is not cleared, the LCD shows only the alerts (and Info >
+  Alerts lists them). Alerts are cleared on the settings page, one by one or all; a problem still going on
+  comes back. Cleared alerts stay in the log with the time they were cleared.
+- Unexpected-reset alert: after a boot without a clean shutdown, a notification, an alert and the last 80
+  log lines before the reset (with Mirror syslog to flash).
+- Fan profiles (stock Y.S. Tech FD121225SB, Noctua NF-F12 industrialPPC-3000) and Measure my fan, which
+  finds where the installed fan stalls and starts and suggests a minimum.
+- CPU cap test: finds the highest clock the board holds with the installed CPU under full all-core AVX2
+  load (numpy, installed into RAM for the test) and recommends a clock for the cap. Expect one reset.
+- CPU vulnerability mitigations setting (Spectre, Meltdown): on by default; off adds mitigations=off
+  to the boot entries, applied at the next boot. Uninstalling turns them back on.
+- LCD: ASUSTOR-style Info menu (Network with each interface's address and subnet mask, Storage with the
+  array and each disk, Temperature with CPU, board and each disk), new pages (array space, Plex streams,
+  custom text), C/F/both temperatures, Up and Down flip the pages on the home screen.
+- Buttons: System menu adds Spin down disks, Stop array, Start array (never with a missing disk) and
+  Fan full speed for 5 minutes; Display menu with Screen off. Confirm prompts start on No.
+- Dashboard tile: last reset and active alerts.
+- Buzzer: the board's PC speaker (the one ADM beeped with) sounds the alarms: three long beeps for a failed
+  fan, four quick for overheating (repeated every minute by default; any front button silences them), two
+  after an unexpected reset, one when the fan guard raised the fan speed. On/off, repeat time, test button.
 ### 2026.12.15b
 - AS7004T case picture for the Dashboard's System tile: installed with Unraid's other device images
   (/usr/local/emhttp/webGui/images) and set as the case model on first install, unless another case
@@ -46,7 +71,7 @@
 <INLINE>
 mkdir -p &pkg;
 find &pkg; -maxdepth 1 -name '&name;-*.txz' ! -name '&name;-&version;.txz' -delete
-chmod 755 &emhttp;/bin/openlcmd &emhttp;/scripts/rc.as7004t &emhttp;/scripts/as7004t-fan.sh
+chmod 755 &emhttp;/bin/openlcmd &emhttp;/scripts/*
 
 # Needs the asustor_it87 driver from Terebi42's asustor Platform Drivers plugin.
 if ! grep -qs it8728 /sys/class/hwmon/hwmon*/name &amp;&amp; ! modprobe asustor_it87 2>/dev/null; then
@@ -87,6 +112,7 @@ echo "AS7004T Front panel tools &version; installed. Settings: Settings, User Ut
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
 &emhttp;/scripts/rc.as7004t stop 2>/dev/null
+&emhttp;/scripts/rc.as7004t uninstall-boot 2>/dev/null
 removepkg &name;-&version; 2>/dev/null
 rm -f /usr/local/emhttp/webGui/images/as7004t.png
 if [ "$(cat /boot/config/plugins/dynamix/case-model.cfg 2>/dev/null)" = as7004t.png ]; then

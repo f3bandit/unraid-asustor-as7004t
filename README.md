@@ -135,19 +135,24 @@ Hardware details, measurements and how each part was found are in [docs/hardware
 
 ## AS7004T Front panel tools (plugin)
 
-One plugin for the front panel and the fan: the LCD status pages, the front buttons (Info pages,
-Shutdown, Restart), the HDD LED and a quiet fan curve, with a settings page under
+One plugin for the front panel, the fan and the CPU: the LCD status pages and menus, the front buttons,
+the HDD LED, a quiet fan curve with fan protection, unexpected-reset alerts, the CPU clock cap and the CPU
+vulnerability mitigations setting, with a settings page under
 **Settings → User Utilities → AS7004T Front Panel Tools**:
 
 | Section | Settings |
 |---|---|
-| **LCD screen** | Screen-off timeout (minutes, 0 = always on), how long each page shows, which pages show (host name and IP, array, temperatures, fan) |
-| **Front buttons** | Shutdown and Restart in the System menu on or off, confirm prompt on or off |
+| **LCD screen** | Screen-off timeout (minutes, 0 = always on), how long each page shows, which pages show (host name and IP, array state, array used and free space, temperatures, fan, Plex streams, custom text up to 64 characters), °C, °F or both. Up and Down flip through the pages |
+| **Front buttons** | Enter opens a menu laid out like ASUSTOR's own: **Info** (Alerts; Network: each interface's address and subnet mask; Storage: the array and each disk; Temperature: CPU, board sensors and each disk; Array state; Fan; Plex), **System** (Spin down disks, Stop array, Start array, Fan full speed for 5 minutes, Shutdown, Restart) and **Display** (Screen off). Array and disk actions and Shutdown/Restart can each be hidden; confirm prompts on or off |
 | **HDD LED** | LED control on or off, 2 Hz blink while the disks are busy, fast blink on a problem |
-| **Fan curve** | On or off, minimum speed, the hard-drive and CPU temperatures where the fan speeds up, how often it checks |
-| **Dashboard** | The **AS7004T Fan** tile (fan speed, CPU and hottest-drive temperatures, fan curve state, CPU cap and power) replaces Unraid's Airflow tile, which lists all three fan headers although the case holds one fan |
+| **Fan curve** | On or off, installed fan (stock Y.S. Tech FD121225SB, Noctua NF-F12 industrialPPC-3000, other), minimum speed, the hard-drive and CPU temperatures where the fan speeds up, how often it checks. **Measure my fan** finds where the installed fan stalls and starts again and suggests a minimum |
+| **Fan protection** | **Fan guard**: if the fan reads 0 rpm while driven, its speed is raised until it spins, with a notification; 0 rpm at full speed is reported as a failed fan. **Overheat failsafe**: full fan speed and a notification past a CPU or drive limit (90 °C / 55 °C by default) |
+| **Buzzer** | The board's buzzer (the PC speaker ADM used for its beeps): three long beeps for a failed fan, four quick beeps for overheating (repeated every minute by default; any front button silences them), two beeps after an unexpected reset, one when the fan guard had to raise the fan speed. On or off, repeat time, test button |
+| **Alerts** | Fan stalled or failed, overheating, unexpected resets (Unraid's own unclean-shutdown check, with the last 80 log lines before the reset when **Mirror syslog to flash** is on) and disk problems Unraid reports (disabled, missing or wrong disk, read/write errors, pool not online, SMART warnings not acknowledged) go in an alert log on the flash drive. While any alert is not cleared, the LCD shows only the alerts. Clear them on the settings page, one by one or all; a problem still going on comes back. Cleared alerts stay in the log, marked with when they were cleared |
+| **Dashboard** | The **AS7004T Fan** tile (fan speed, CPU and hottest-drive temperatures, fan curve state, CPU cap and power, last reset, active alerts) replaces Unraid's Airflow tile, which lists all three fan headers although the case holds one fan |
 | **Case picture** | Installs the AS7004T picture with Unraid's other device images and sets it as the System tile's case model on first install (unless another case was picked) |
-| **CPU clock cap** | On or off, highest clock, turbo. On by default (2600 MHz, turbo off): a CPU rated higher than the factory Core i3-4330, such as an 84 W i5-4570 or i7-4790, can reset the NAS under heavy all-core load like Plex credits detection |
+| **CPU clock cap** | On or off, highest clock, turbo. On by default (2600 MHz, turbo off): a CPU rated higher than the factory Core i3-4330, such as an 84 W i5-4570 or i7-4790, can reset the NAS under heavy all-core load like Plex credits detection. **Test the highest safe clock** runs that load at rising clocks and recommends a clock for the installed CPU (expect one reset; needs Python 3 from the Python Toolkit plugin, and internet for numpy) |
+| **CPU vulnerability mitigations** | On (kernel default) or off. Off adds `mitigations=off` to the boot entries (GRUB or syslinux) for the next boot: faster disk and network work on this Haswell CPU, but programs on the NAS, including Docker containers, could then use Spectre/Meltdown-type flaws to read memory they should not see. Uninstalling the plugin turns them back on |
 
 It needs the **asustor Platform Drivers** plugin by Terebi42 (from Apps) for the `asustor_it87` driver;
 without it the LCD and buttons still work, and the settings page says that fan and LED control are off.
@@ -218,7 +223,7 @@ install.
 | `installer/build-installer.sh` | Builds the AS7004T stick image from an official Unraid Installer release |
 | `openlcmd/` | `openlcmd.patch` and `build.sh`: the LCD daemon, built from mafredri/lcm plus this patch |
 | `postinstall/as7004t-setup.sh` | Hardware setup on the installed NAS |
-| `tools/` | The AS7004T Front panel tools plugin: `as7004t.tools/` (settings page, start script, fan curve), `as7004t.tools.plg`, `build.sh` |
+| `tools/` | The AS7004T Front panel tools plugin: `as7004t.tools/` (settings page, Dashboard tile, start script, fan curve, fan measurement, CPU cap test), `as7004t.tools.plg`, `build.sh` |
 | `theme/` | The Phosphor theme plugin: `phosphor.theme/` (the files it installs), `phosphor.theme.plg`, `build.sh` |
 | `postinstall/files/` | `start.sh` for the LCD daemon, the internal-boot `startup.nsh`, the case icon |
 | `docs/hardware.md` | Board, LCD, buttons, LEDs, fans, BIOS and boot notes |

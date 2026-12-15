@@ -20,6 +20,7 @@ $l_fan    = $t('Fan');
 $l_cpu    = $t('CPU temperature');
 $l_drives = $t('Hottest drive');
 $l_cap    = $t('CPU cap');
+$l_reset  = $t('Last reset');
 $l_wait   = $t('reading...');
 $js_txt = json_encode([
   'nodrv'    => $tr ? _('Fan driver not loaded') : 'Fan driver not loaded',
@@ -30,6 +31,9 @@ $js_txt = json_encode([
   'turbo'    => $tr ? _('turbo') : 'turbo',
   'conflict' => $tr ? _('is also controlling the fan and will fight the AS7004T fan curve. Turn one of them off.') : 'is also controlling the fan and will fight the AS7004T fan curve. Turn one of them off.',
   'nocurve'  => $tr ? _('The fan curve is not running: the fan stays at its last speed.') : 'The fan curve is not running: the fan stays at its last speed.',
+  'none'     => $tr ? _('none recorded') : 'none recorded',
+  'measuring'=> $tr ? _('Measuring the fan (Measure my fan): the fan curve is paused until it finishes.') : 'Measuring the fan (Measure my fan): the fan curve is paused until it finishes.',
+  'notclear' => $tr ? _('not cleared') : 'not cleared',
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
 $mytiles['as7004t.tools']['column2'] = <<<EOT
@@ -66,6 +70,7 @@ $mytiles['as7004t.tools']['column2'] = <<<EOT
 <div class="as7-row"><span class="as7-lab">$l_cpu</span><span class="as7-val" id="as7_cput">-</span></div>
 <div class="as7-row"><span class="as7-lab">$l_drives</span><span class="as7-val" id="as7_hddt">-</span></div>
 <div class="as7-row"><span class="as7-lab">$l_cap</span><span class="as7-txt" id="as7_cap">-</span></div>
+<div class="as7-row"><span class="as7-lab">$l_reset</span><span class="as7-txt" id="as7_reset">-</span></div>
 <div class="as7-warn" id="as7_warn" style="display:none"></div>
 <script>
 (function(){
@@ -79,7 +84,7 @@ $mytiles['as7004t.tools']['column2'] = <<<EOT
       el('as7_rpm').textContent = (d.rpm === null ? '-' : d.rpm + ' rpm');
       el('as7_bar').style.width = (d.pct || 0) + '%';
       el('as7_pct').textContent = (d.pct === null ? '' : d.pct + '%');
-      el('as7_sub').textContent = d.curve ? T.running : T.stopped;
+      el('as7_sub').textContent = d.curve ? T.running : (d.measuring ? T.measuring.split(':')[0] : T.stopped);
       el('as7_icon').querySelector('.as7-rotor').style.animation = (d.rpm > 0)
         ? 'as7spin ' + Math.max(0.3, Math.min(3, 1500 / d.rpm)).toFixed(2) + 's linear infinite' : 'none';
     }
@@ -90,11 +95,15 @@ $mytiles['as7004t.tools']['column2'] = <<<EOT
     if (d.turbo !== null) cap += dot + T.turbo + ' ' + (d.turbo ? T.on : T.off);
     if (d.watts !== null) cap += dot + d.watts + ' W';
     el('as7_cap').textContent = cap;
-    var w = [];
+    var lr = d.last_reset;
+    el('as7_reset').textContent = lr ? lr.boot + (lr.cleared ? '' : dot + T.notclear) : T.none;
+    var w = (d.alerts || []).map(function(a){ return '⚠ ' + a; });
     if (d.conflict) w.push(d.conflict + ' ' + T.conflict);
-    if (d.driver && !d.curve) w.push(T.nocurve);
+    if (d.measuring) w.push(T.measuring);
+    else if (d.driver && !d.curve) w.push(T.nocurve);
     var b = el('as7_warn');
-    b.textContent = w.join(' ');
+    b.style.whiteSpace = 'pre-line';
+    b.textContent = w.join('\\n');   // \\n: this is inside a PHP heredoc
     b.style.display = w.length ? '' : 'none';
   }
   function poll(){

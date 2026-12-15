@@ -5,14 +5,23 @@ Tag="tachometer"
 Markdown="false"
 ---
 <?php
-/* AS7004T Front panel tools: settings for the LCD, buttons, HDD LED and fan curve.
+/* AS7004T Front panel tools: settings for the LCD, buttons, HDD LED, fan curve and fan protection,
+ * unexpected-reset alerts, the CPU clock cap (with its test) and the CPU vulnerability mitigations.
  * Plain HTML (Markdown="false"): the webGUI's Markdown pass would rewrite parts of the PHP.
  * Copyright (C) 2026 f3bandit. MIT License. */
 require_once '/usr/local/emhttp/plugins/as7004t.tools/include/settings.php';
 $at = as7004t_settings();
 $at_st = as7004t_status();
 $at_cpu = as7004t_cpu();
+$at_mit = as7004t_mitigations($at);
+// PHP _() calls stay out of lines with _(...)_ markers: the webGUI's marker regex would run across both
+$at_mit_now = $at_mit['running'] ? _('on') : _('off');
 ?>
+<style>
+.as7-box{border:1px solid rgba(128,128,128,.35);border-radius:4px;padding:8px 12px;margin:6px 0;max-width:900px}
+.as7-log{font-family:monospace;font-size:12px;white-space:pre-wrap;max-height:220px;overflow:auto;margin-top:6px}
+.as7-tbl td,.as7-tbl th{padding:2px 12px 2px 0;text-align:left}
+</style>
 <?if (!$at_st['driver']):?>
 <p class="notice">_(The asustor_it87 driver is not loaded, so fan and HDD LED control are off. Install the asustor Platform Drivers plugin by Terebi42 from Apps, then reboot)_.</p>
 <?endif;?>
@@ -22,20 +31,32 @@ $at_cpu = as7004t_cpu();
 <input type="hidden" name="#command" value="/plugins/as7004t.tools/scripts/rc.as7004t">
 <input type="hidden" name="#arg[1]" value="restart">
 
-<dl><dt>_(Status)_:</dt><dd>_(LCD)_ <?=as7004t_state($at_st['lcd'])?> &nbsp;·&nbsp; _(Fan curve)_ <?=as7004t_state($at_st['fan'])?> &nbsp;·&nbsp; _(Fan)_ <?=htmlspecialchars($at_st['rpm'])?> rpm</dd></dl>
-<dl><dt>_(CPU)_:</dt><dd><?=htmlspecialchars($at_cpu['model'])?> &nbsp;·&nbsp; _(max)_ <?=htmlspecialchars($at_cpu['max'])?> MHz &nbsp;·&nbsp; _(turbo)_ <?=htmlspecialchars($at_cpu['turbo'])?> &nbsp;·&nbsp; _(package now)_ <?=htmlspecialchars($at_cpu['watts'])?> W</dd></dl>
+<dl><dt>_(Status)_:</dt><dd>_(LCD)_ <?=as7004t_state($at_st['lcd'])?> &nbsp;&middot;&nbsp; _(Fan curve)_ <?=as7004t_state($at_st['fan'])?> &nbsp;&middot;&nbsp; _(Fan)_ <?=htmlspecialchars($at_st['rpm'])?> rpm</dd></dl>
+<dl><dt>_(CPU)_:</dt><dd><?=htmlspecialchars($at_cpu['model'])?> &nbsp;&middot;&nbsp; _(max)_ <?=htmlspecialchars($at_cpu['max'])?> MHz &nbsp;&middot;&nbsp; _(turbo)_ <?=htmlspecialchars($at_cpu['turbo'])?> &nbsp;&middot;&nbsp; _(package now)_ <?=htmlspecialchars($at_cpu['watts'])?> W &nbsp;&middot;&nbsp; _(mitigations)_ <?=$at_mit_now?></dd></dl>
 
+<div class="title"><span class="left"><i class="fa fa-exclamation-triangle title"></i>_(Alerts)_</span></div>
+<p>_(Errors, failures and resets the plugin sees: fan stalled or failed, overheating, unexpected resets and disk problems Unraid reports. While any alert is not cleared, the LCD shows only the alerts. A problem that is still going on comes back if cleared. Cleared alerts stay in the log)_.</p>
+<dl><dt>_(Alert log)_:</dt><dd><div class="as7-box" id="as7_alerts">_(reading...)_</div></dd></dl>
+<dl><dt>_(Alert after an unexpected reset)_:</dt><dd><?=as7004t_yesno('RESET_ALERT', $at)?> _(at boot, if Unraid found no clean shutdown; the last log lines before it are kept with the alert)_</dd></dl>
 <div class="title"><span class="left"><i class="fa fa-desktop title"></i>_(LCD screen)_</span></div>
 <dl><dt>_(Turn the screen off after)_:</dt><dd><?=as7004t_number('LCD_TIMEOUT', $at, 0, 1440)?> _(minutes without a button press (0 = always on))_</dd></dl>
-<dl><dt>_(Show each status page for)_:</dt><dd><?=as7004t_number('LCD_ROTATE', $at, 1, 600)?> _(seconds)_</dd></dl>
+<dl><dt>_(Show each status page for)_:</dt><dd><?=as7004t_number('LCD_ROTATE', $at, 1, 600)?> _(seconds; Up and Down flip through the pages)_</dd></dl>
 <dl><dt>_(Page: host name and IP address)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_NETWORK', $at)?></dd></dl>
-<dl><dt>_(Page: array state and usage)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_ARRAY', $at)?></dd></dl>
+<dl><dt>_(Page: array state)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_ARRAY', $at)?></dd></dl>
+<dl><dt>_(Page: array used and free space)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_STORAGE', $at)?></dd></dl>
 <dl><dt>_(Page: CPU and hottest disk temperature)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_TEMPS', $at)?></dd></dl>
 <dl><dt>_(Page: fan speed)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_FAN', $at)?></dd></dl>
+<dl><dt>_(Page: Plex streams)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_PLEX', $at)?> _(playing and transcoding streams on this server's Plex)_</dd></dl>
+<dl><dt>_(Plex Preferences.xml)_:</dt><dd><input type="text" name="LCD_PLEX_PREFS" value="<?=htmlspecialchars($at['LCD_PLEX_PREFS'] ?? '')?>" class="wide"> _(the token in it is only used to ask the local server)_</dd></dl>
+<dl><dt>_(Page: custom text)_:</dt><dd><?=as7004t_yesno('LCD_PAGE_CUSTOM', $at)?></dd></dl>
+<dl><dt>_(Custom text)_:</dt><dd><input type="text" name="LCD_CUSTOM_TEXT" maxlength="64" pattern="[A-Za-z0-9 .,:;!?'+_/#@%*=()\-]*" value="<?=htmlspecialchars($at['LCD_CUSTOM_TEXT'] ?? '')?>" class="wide"> _(up to 64 characters; letters, digits and . , : ; ! ? ' + - _ / # @ % * = ( ))_</dd></dl>
+<dl><dt>_(Temperatures in)_:</dt><dd><select name="LCD_TEMP_UNIT"><?=mk_option($at['LCD_TEMP_UNIT'] ?? 'C', 'C', '°C')?><?=mk_option($at['LCD_TEMP_UNIT'] ?? 'C', 'F', '°F')?><?=mk_option($at['LCD_TEMP_UNIT'] ?? 'C', 'CF', _('both'))?></select></dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-hand-pointer-o title"></i>_(Front buttons)_</span></div>
-<dl><dt>_(Shutdown and Restart in the menu)_:</dt><dd><?=as7004t_yesno('BTN_POWER_MENU', $at)?> _(the System menu on the LCD (Enter, then the arrows))_</dd></dl>
-<dl><dt>_(Ask to confirm Shutdown and Restart)_:</dt><dd><?=as7004t_yesno('BTN_CONFIRM', $at)?></dd></dl>
+<p>_(Enter opens the menu: Info (Network, Storage, Temperature, Array state, Fan, Plex), System and Display. Back goes up a level)_.</p>
+<dl><dt>_(Shutdown and Restart in the menu)_:</dt><dd><?=as7004t_yesno('BTN_POWER_MENU', $at)?> _(System menu)_</dd></dl>
+<dl><dt>_(Array and disk actions in the menu)_:</dt><dd><?=as7004t_yesno('BTN_ARRAY_MENU', $at)?> _(System menu: Spin down disks, Stop array, Start array (never with a missing disk))_</dd></dl>
+<dl><dt>_(Ask to confirm)_:</dt><dd><?=as7004t_yesno('BTN_CONFIRM', $at)?> _(before Shutdown, Restart and the array and disk actions)_</dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-lightbulb-o title"></i>_(HDD LED)_</span></div>
 <dl><dt>_(Control the HDD LED)_:</dt><dd><?=as7004t_yesno('LED_ENABLE', $at)?> _(No: it stays in the firmware's slow blink)_</dd></dl>
@@ -43,14 +64,36 @@ $at_cpu = as7004t_cpu();
 <dl><dt>_(Blink fast on a problem)_:</dt><dd><?=as7004t_yesno('LED_FAULT', $at)?> _(4 Hz: disk error, missing disk, pool fault or unacknowledged SMART warning)_</dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-asterisk title"></i>_(Fan curve)_</span></div>
-<dl><dt>_(Use the fan curve)_:</dt><dd><?=as7004t_yesno('FAN_ENABLE', $at)?> _(No: leave the fan to another tool, e.g. Dynamix Auto Fan)_</dd></dl>
+<dl><dt>_(Use the fan curve)_:</dt><dd><?=as7004t_yesno('FAN_ENABLE', $at)?> _(No: leave the fan to another tool, e.g. Dynamix Auto Fan; the fan guard and overheat failsafe below need the curve)_</dd></dl>
+<dl><dt>_(Installed fan)_:</dt><dd><select name="FAN_PROFILE" id="as7_profile">
+<?=mk_option($at['FAN_PROFILE'] ?? 'stock', 'stock', _('Stock: Y.S. Tech FD121225SB (5200 rpm)'))?>
+<?=mk_option($at['FAN_PROFILE'] ?? 'stock', 'noctua3000', _('Noctua NF-F12 industrialPPC-3000 PWM'))?>
+<?=mk_option($at['FAN_PROFILE'] ?? 'stock', 'custom', _('Other'))?>
+</select> _(picking a fan fills in a starting minimum and medium speed; Measure my fan below finds this fan's own minimum)_</dd></dl>
 <dl><dt>_(Minimum speed)_:</dt><dd><?=as7004t_number('FAN_PWM_MIN', $at, 30, 255)?> _(PWM 30-255; 30 is about 960 rpm on the stock fan)_</dd></dl>
-<dl><dt>_(Hard drives: start speeding up at)_:</dt><dd><?=as7004t_number('FAN_HDD_LOW', $at, 20, 70)?> °C</dd></dl>
-<dl><dt>_(Hard drives: medium speed at)_:</dt><dd><?=as7004t_number('FAN_HDD_MID', $at, 21, 70)?> °C, _(speed)_ <?=as7004t_number('FAN_PWM_MID', $at, 30, 255)?> _(PWM)_</dd></dl>
-<dl><dt>_(Hard drives: full speed at)_:</dt><dd><?=as7004t_number('FAN_HDD_HIGH', $at, 22, 70)?> °C</dd></dl>
-<dl><dt>_(CPU: start speeding up at)_:</dt><dd><?=as7004t_number('FAN_CPU_LOW', $at, 30, 100)?> °C</dd></dl>
-<dl><dt>_(CPU: full speed at)_:</dt><dd><?=as7004t_number('FAN_CPU_HIGH', $at, 31, 100)?> °C</dd></dl>
+<dl><dt>_(Hard drives: start speeding up at)_:</dt><dd><?=as7004t_number('FAN_HDD_LOW', $at, 20, 70)?> &deg;C</dd></dl>
+<dl><dt>_(Hard drives: medium speed at)_:</dt><dd><?=as7004t_number('FAN_HDD_MID', $at, 21, 70)?> &deg;C, _(speed)_ <?=as7004t_number('FAN_PWM_MID', $at, 30, 255)?> _(PWM)_</dd></dl>
+<dl><dt>_(Hard drives: full speed at)_:</dt><dd><?=as7004t_number('FAN_HDD_HIGH', $at, 22, 70)?> &deg;C</dd></dl>
+<dl><dt>_(CPU: start speeding up at)_:</dt><dd><?=as7004t_number('FAN_CPU_LOW', $at, 30, 100)?> &deg;C</dd></dl>
+<dl><dt>_(CPU: full speed at)_:</dt><dd><?=as7004t_number('FAN_CPU_HIGH', $at, 31, 100)?> &deg;C</dd></dl>
 <dl><dt>_(Check temperatures every)_:</dt><dd><?=as7004t_number('FAN_INTERVAL', $at, 5, 300)?> _(seconds)_</dd></dl>
+<dl><dt>_(Measure my fan)_:</dt><dd><div class="as7-box">
+<input type="button" id="as7_measure" value="_(Measure my fan)_"> <span id="as7_mstate"></span>
+<div>_(Steps the fan from PWM 100 down to 30, waiting at each step until the speed settles (this fan changes speed slowly, so it takes several minutes; the fan curve pauses meanwhile), finds where it stalls and what it needs to start again, and suggests a minimum)_.</div>
+<div id="as7_mresult" class="as7-log"></div>
+<input type="button" id="as7_museset" value="_(Use the suggested minimum)_" style="display:none">
+</div></dd></dl>
+
+<div class="title"><span class="left"><i class="fa fa-shield title"></i>_(Fan protection)_</span></div>
+<dl><dt>_(Fan guard)_:</dt><dd><?=as7004t_yesno('FAN_GUARD', $at)?> _(if the fan reads 0 rpm while driven, raise its speed until it spins and send a notification; 0 rpm at full speed is reported as a failed fan)_</dd></dl>
+<dl><dt>_(Overheat failsafe)_:</dt><dd><?=as7004t_yesno('FAILSAFE_ENABLE', $at)?> _(full fan speed and a notification past these limits, whatever the curve says)_</dd></dl>
+<dl><dt>_(CPU limit)_:</dt><dd><?=as7004t_number('FAILSAFE_CPU', $at, 60, 100)?> &deg;C _(back to the curve 10 &deg;C below)_</dd></dl>
+<dl><dt>_(Hard drive limit)_:</dt><dd><?=as7004t_number('FAILSAFE_HDD', $at, 40, 70)?> &deg;C _(back to the curve 3 &deg;C below)_</dd></dl>
+
+<div class="title"><span class="left"><i class="fa fa-bell title"></i>_(Buzzer)_</span></div>
+<dl><dt>_(Beep on problems)_:</dt><dd><?=as7004t_yesno('BEEP_ENABLE', $at)?> _(the board's buzzer: three long beeps for a failed fan, four quick beeps for overheating, two beeps after an unexpected reset, one beep when the fan guard had to raise the fan speed)_</dd></dl>
+<dl><dt>_(Repeat the fan and overheat alarms every)_:</dt><dd><?=as7004t_number('BEEP_REPEAT', $at, 0, 60)?> _(minutes while the problem lasts (0 = beep once); any front button silences the alarm until the next problem)_</dd></dl>
+<dl><dt>_(Test)_:</dt><dd><input type="button" id="as7_beep" value="_(Test beep)_"> <span id="as7_beepst"></span></dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-th-large title"></i>_(Dashboard)_</span></div>
 <dl><dt>_(Replace Unraid's Airflow tile)_:</dt><dd><?=as7004t_yesno('DASH_REPLACE_AIRFLOW', $at)?> _(Yes: the AS7004T Fan tile replaces the built-in Airflow tile, which lists all three fan headers although the case holds one fan. No: to show Airflow again, tick Fan Information under Tile Management on the Dashboard)_</dd></dl>
@@ -62,8 +105,26 @@ $at_cpu = as7004t_cpu();
 <p>_(The AS7004T shipped with a Core i3-4330 (54 W, 3.5 GHz, no turbo). A higher-rated CPU swapped in, such as the 84 W Core i5-4570 or i7-4790, can draw more than the board's CPU power circuit delivers under heavy all-core work, and the NAS resets. The cap limits the clock so that cannot happen. Tested on an i5-4570: 2.6 GHz with turbo off held 10 minutes of full all-core AVX2 load and a full Plex credits detection; 3.0 GHz and stock clocks reset the NAS)_.</p>
 <p class="red-text"><b>_(Warning)_:</b> _(With the cap off, a CPU rated higher than the factory Core i3-4330 may reset the NAS under higher loads such as Plex credits detection. Only turn it off with the factory i3-4330 installed)_.</p>
 <dl><dt>_(Cap the CPU clock)_:</dt><dd><?=as7004t_yesno('CPU_CAP', $at)?> _(No: stock clocks and turbo; see the warning above)_</dd></dl>
-<dl><dt>_(Highest clock)_:</dt><dd><?=as7004t_number('CPU_MAX_MHZ', $at, 800, 4000)?> MHz _(2600 recommended for an 84 W CPU)_</dd></dl>
+<dl><dt>_(Highest clock)_:</dt><dd><?=as7004t_number('CPU_MAX_MHZ', $at, 800, 4000)?> MHz _(2600 recommended for an 84 W CPU, or what the test below recommends for yours)_</dd></dl>
 <dl><dt>_(Turbo)_:</dt><dd><?=as7004t_yesno('CPU_TURBO', $at)?> _(Turbo raises the voltage and the draw; leave it off with an 84 W CPU)_</dd></dl>
+<dl><dt>_(Test the highest safe clock)_:</dt><dd><div class="as7-box">
+<div>_(Runs full all-core AVX2 load (numpy matrix math, the load that reset the NAS in testing; installed into RAM with pip, so it needs internet and Python 3 from the Python Toolkit plugin) at rising clocks, from the start clock up in steps. The first clock that resets the NAS ends the test; after the reboot this page recommends one step below the highest clock that passed. Without a reset, the highest clock that passed is held 10 minutes to confirm it. Stops at 95 &deg;C)_.</div>
+<p class="red-text"><b>_(Warning)_:</b> _(This test is meant to find the clock that resets the NAS, so expect one reset: an unclean shutdown with the array running. Stop copies and Plex streams first. Run it again after swapping the CPU)_.</p>
+_(Start at)_ <input type="number" id="as7_ct_start" min="800" max="4000" value="2600" class="narrow"> MHz,
+_(step)_ <input type="number" id="as7_ct_step" min="100" max="500" value="200" class="narrow"> MHz,
+<input type="number" id="as7_ct_secs" min="60" max="1800" value="120" class="narrow"> _(seconds per step)_<br>
+<label><input type="checkbox" id="as7_ct_ok"> _(I understand the NAS will probably reset once during this test)_</label><br>
+<input type="button" id="as7_ct_go" value="_(Start test)_" disabled> <input type="button" id="as7_ct_cancel" value="_(Cancel test)_" style="display:none">
+<input type="button" id="as7_ct_use" value="" style="display:none">
+<div id="as7_ct_state"></div>
+<div id="as7_ct_log" class="as7-log"></div>
+</div></dd></dl>
+
+<div class="title"><span class="left"><i class="fa fa-unlock-alt title"></i>_(CPU vulnerability mitigations)_</span></div>
+<p>_(The kernel protects against CPU flaws such as Spectre and Meltdown by default. On this old Haswell CPU those protections cost speed, mostly on disk and network work (every system call pays for the Meltdown fix). Turning them off gets that speed back, but then a program running on the NAS, including a Docker container, could use these flaws to read memory it should not see, such as other programs' data and passwords)_.</p>
+<dl><dt>_(Mitigations)_:</dt><dd><select name="CPU_MITIGATIONS"><?=mk_option($at['CPU_MITIGATIONS'] ?? 'on', 'on', _('On (kernel default)'))?><?=mk_option($at['CPU_MITIGATIONS'] ?? 'on', 'off', _('Off (mitigations=off)'))?></select>
+_(Now running with them)_ <b><?=$at_mit_now?></b><?if ($at_mit['pending']):?>; <span class="red-text">_(reboot to apply the change)_</span><?endif;?>
+<?if (!$at_mit['bootcfg']):?><br><span class="red-text">_(No GRUB or syslinux boot configuration found: this setting cannot be applied)_</span><?endif;?></dd></dl>
 
 <dl><dt>&nbsp;</dt><dd><span class="inline-block">
 <input type="submit" name="#apply" value="_(Apply)_" disabled>
@@ -71,4 +132,136 @@ $at_cpu = as7004t_cpu();
 </span></dd></dl>
 </form>
 
-<p>_(Built on)_ <a href="https://github.com/mafredri/lcm" target="_blank">lcm / openlcmd</a> _(and)_ <a href="https://github.com/mafredri/asustor-platform-driver" target="_blank">asustor-platform-driver</a> _(by Mathias Fredriksson (mafredri) and contributors, with the driver packaged for Unraid by)_ <a href="https://github.com/Terebi42/unraid-asustor-pfd" target="_blank">Terebi42</a>. _(The fan curve replaces)_ Dynamix Auto Fan _(by Bergware and gfjardim, which this setup used before)_.</p>
+<p>_(Built on)_ <a href="https://github.com/mafredri/lcm" target="_blank">lcm / openlcmd</a> _(and)_ <a href="https://github.com/mafredri/asustor-platform-driver" target="_blank">asustor-platform-driver</a> _(by Mathias Fredriksson (mafredri) and contributors, with the driver packaged for Unraid by)_ <a href="https://github.com/Terebi42/unraid-asustor-pfd" target="_blank">Terebi42</a>. _(The fan curve replaces)_ Dynamix Auto Fan _(by Bergware and gfjardim, which this setup used before)_. _(The CPU cap test load uses)_ <a href="https://numpy.org" target="_blank">NumPy</a> _(and OpenBLAS, run with the Python Toolkit plugin by Kurotaku)_.</p>
+
+<script>
+(function(){
+  var url = '/plugins/as7004t.tools/include/action.php';
+  var T = <?=json_encode([
+    'measuring' => _('measuring...'), 'mfail' => _('could not start'), 'last' => _('Last measured'),
+    'none' => _('No alerts logged'), 'raised' => _('Raised'), 'what' => _('Alert'), 'state' => _('Status'),
+    'view' => _('last log lines'), 'clear' => _('Clear'), 'clearall' => _('Clear all'), 'cleared' => _('cleared'),
+    'ongoing' => _('ongoing'), 'ended' => _('ended'), 'event' => _('event'),
+    'nomirror' => _('Turn on Mirror syslog to flash (Settings, Syslog Server) to keep the last log lines before a reset'),
+    'ctrun' => _('Test running'), 'ctuse' => _('Use the recommended clock:'), 'ctrec' => _('Recommended'),
+    'status' => _('Status'), 'now' => _('now'), 'settling' => _('waiting for the speed to settle'),
+    'nopy' => _('Needs Python 3 with pip, which Unraid does not include: install the Python Toolkit plugin (by Kurotaku) from Apps'),
+  ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>;
+  var form = document.forms['as7004t_tools'];
+  function el(id){ return document.getElementById(id); }
+  function changed(name, val){
+    var f = form.elements[name]; if (!f) return;
+    f.value = val;
+    f.dispatchEvent(new Event('input', {bubbles:true}));
+    f.dispatchEvent(new Event('change', {bubbles:true}));
+    form.elements['#apply'].disabled = false;
+  }
+  function post(act, data){
+    data = data || {}; data.act = act; data.csrf_token = csrf_token;
+    return $.post(url, data, null, 'json');
+  }
+  function get(act, extra){ return $.getJSON(url, $.extend({act: act}, extra || {})); }
+
+  // fan profiles: a starting minimum and medium speed for each known fan
+  var profiles = {stock: {FAN_PWM_MIN: 30, FAN_PWM_MID: 90}, noctua3000: {FAN_PWM_MIN: 60, FAN_PWM_MID: 160}};
+  el('as7_profile').addEventListener('change', function(){
+    var p = profiles[this.value]; if (!p) return;
+    for (var k in p) changed(k, p[k]);
+  });
+
+  // measure my fan
+  var mtimer = null, suggest = null;
+  function mshow(d){
+    var r = d.result;
+    el('as7_mstate').textContent = d.running ? T.measuring : '';
+    el('as7_measure').disabled = d.running;
+    var txt = '';
+    if (r) {
+      if (r.steps) txt = r.steps.map(function(s){ return 'PWM ' + s[0] + ': ' + s[1] + ' rpm'; }).join('\n');
+      if (r.msg) txt += (txt ? '\n' : '') + r.msg;
+      if (r.when) txt = T.last + ' ' + r.when + '\n' + txt;
+      if (d.running && r.now && r.now.length === 2) txt += (txt ? '\n' : '') + T.now + ': PWM ' + r.now[0] + ', ' + r.now[1] + ' rpm, ' + T.settling;
+    }
+    el('as7_mresult').textContent = txt;
+    suggest = (r && r.state === 'done' && !d.running) ? r.suggest : null;
+    el('as7_museset').style.display = suggest ? '' : 'none';
+    if (suggest) el('as7_museset').value = el('as7_museset').getAttribute('data-l') + ' (PWM ' + suggest + ')';
+    if (d.running && !mtimer) mtimer = setInterval(mpoll, 3000);
+    if (!d.running && mtimer) { clearInterval(mtimer); mtimer = null; }
+  }
+  function mpoll(){ get('measure_status').done(mshow); }
+  el('as7_museset').setAttribute('data-l', el('as7_museset').value);
+  el('as7_measure').addEventListener('click', function(){
+    post('measure').done(function(d){ if (d.error) { el('as7_mstate').textContent = d.error; return; } setTimeout(mpoll, 1000); })
+      .fail(function(){ el('as7_mstate').textContent = T.mfail; });
+  });
+  el('as7_museset').addEventListener('click', function(){ if (suggest) { changed('FAN_PWM_MIN', suggest); changed('FAN_PROFILE', 'custom'); } });
+  mpoll();
+
+  // buzzer test
+  el('as7_beep').addEventListener('click', function(){
+    post('beep_test').done(function(d){ el('as7_beepst').textContent = d.error || ''; });
+  });
+
+  // alert log
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function apoll(){
+    get('alerts').done(function(d){
+      var open = d.rows.filter(function(r){ return !r.cleared; }).length, h = '';
+      if (!d.rows.length) h = esc(T.none) + '.';
+      else {
+        h = '<table class="as7-tbl"><tr><th>' + esc(T.raised) + '</th><th>' + esc(T.what) + '</th><th>' + esc(T.state) + '</th><th></th></tr>';
+        d.rows.forEach(function(r){
+          var st = r.cleared ? T.cleared + ' ' + r.cleared : (r.resolved ? (r.resolved === r.raised ? T.event : T.ended + ' ' + r.resolved) : T.ongoing);
+          h += '<tr' + (r.cleared ? ' style="opacity:.6"' : '') + '><td>' + esc(r.raised) + '</td><td>' +
+            (r.cleared ? '' : (r.severity === 'alert' ? '<i class="fa fa-exclamation-circle red-text"></i> ' : '<i class="fa fa-exclamation-triangle orange-text"></i> ')) +
+            esc(r.message) + (r.file ? ' <a href="#" data-f="' + esc(r.file) + '">' + esc(T.view) + '</a>' : '') + '</td><td>' + esc(st) + '</td><td>' +
+            (r.cleared ? '' : '<input type="button" data-id="' + esc(r.id) + '" value="' + esc(T.clear) + '">') + '</td></tr>';
+        });
+        h += '</table><div id="as7_rlog" class="as7-log"></div>';
+      }
+      if (open > 1) h += '<input type="button" data-id="all" value="' + esc(T.clearall) + ' (' + open + ')">';
+      if (!d.mirror) h += '<div>' + esc(T.nomirror) + '.</div>';
+      el('as7_alerts').innerHTML = h;
+      $('#as7_alerts a[data-f]').on('click', function(e){
+        e.preventDefault();
+        get('reset_log', {file: this.getAttribute('data-f')}).done(function(x){ el('as7_rlog').textContent = x.text || x.error || ''; });
+      });
+      $('#as7_alerts input[data-id]').on('click', function(){ post('alert_clear', {id: this.getAttribute('data-id')}).done(apoll); });
+    });
+  }
+  apoll(); setInterval(function(){ if (!document.hidden) apoll(); }, 15000);
+  // CPU cap test
+  var ctimer = null, rec = null;
+  el('as7_ct_ok').addEventListener('change', function(){ el('as7_ct_go').disabled = !this.checked; });
+  function cshow(d){
+    var s = d.state || {}, line = '';
+    if (s.status) {
+      line = T.status + ': ' + s.status;
+      if (s.current) line += ' · ' + s.current + ' MHz';
+      if (d.running && s.watts) line += ' · ' + T.now + ' ' + s.watts + ' W, ' + s.temp + ' °C';
+      if (s.recommended) line += ' · ' + T.ctrec + ' ' + s.recommended + ' MHz';
+    }
+    if (d.python === false && !d.running) line = T.nopy + (line ? ' · ' + line : '');
+    el('as7_ct_state').textContent = line;
+    el('as7_ct_go').disabled = (d.python === false) || !el('as7_ct_ok').checked;
+    el('as7_ct_log').textContent = (d.log || []).join('\n');
+    el('as7_ct_go').style.display = d.running ? 'none' : '';
+    el('as7_ct_cancel').style.display = d.running ? '' : 'none';
+    rec = (!d.running && s.status === 'done' && s.recommended) ? s.recommended : null;
+    el('as7_ct_use').style.display = rec ? '' : 'none';
+    if (rec) el('as7_ct_use').value = T.ctuse + ' ' + rec + ' MHz';
+    if (d.running && !ctimer) ctimer = setInterval(cpoll, 4000);
+    if (!d.running && ctimer) { clearInterval(ctimer); ctimer = null; }
+  }
+  function cpoll(){ get('captest_status').done(cshow); }
+  el('as7_ct_go').addEventListener('click', function(){
+    if (!el('as7_ct_ok').checked) return;
+    post('captest_start', {start: el('as7_ct_start').value, step: el('as7_ct_step').value, secs: el('as7_ct_secs').value, ok: 1})
+      .done(function(d){ if (d.error) el('as7_ct_state').textContent = d.error; setTimeout(cpoll, 1500); });
+  });
+  el('as7_ct_cancel').addEventListener('click', function(){ post('captest_cancel').done(function(){ setTimeout(cpoll, 1500); }); });
+  el('as7_ct_use').addEventListener('click', function(){ if (rec) { changed('CPU_CAP', 'yes'); changed('CPU_MAX_MHZ', rec); } });
+  cpoll();
+})();
+</script>

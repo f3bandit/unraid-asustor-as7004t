@@ -15,6 +15,6 @@ mkdir -p "$dst/bin"
 "$here/../openlcmd/build.sh" "$dst/bin" >/dev/null
 find "$tmp" -type d -exec chmod 755 {} +
 find "$tmp" -type f -exec chmod 644 {} +
-chmod 755 "$dst/bin/openlcmd" "$dst/scripts/rc.as7004t" "$dst/scripts/as7004t-fan.sh"
+chmod 755 "$dst/bin/openlcmd" "$dst"/scripts/*
 tar --owner=0 --group=0 --numeric-owner --sort=name --mtime="@0" -C "$tmp" -cJf "$out/as7004t.tools-$ver.txz" usr
 ( cd "$out" && sha256sum "as7004t.tools-$ver.txz" | tee "as7004t.tools-$ver.txz.sha256" )

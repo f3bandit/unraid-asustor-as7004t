@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Plugin>
   <Name>AS7004T Front Panel Tools</Name>
-  <Overview>Front panel and fan control for the ASUSTOR AS7004T NAS: LCD status pages (host name and IP, array, temperatures, fan) with a screen-off timeout, the front buttons (Info pages, Shutdown and Restart with confirmation), the HDD LED (solid when healthy, blinking on disk activity, fast on a problem) a quiet fan curve that follows the hard drives and the CPU, a Dashboard fan tile, and a CPU clock cap that stops a higher-rated CPU swapped in from resetting the NAS under heavy load. All settings are in Settings, User Utilities, AS7004T Front Panel Tools. Needs the asustor Platform Drivers plugin by Terebi42 for the asustor_it87 driver (fan and LED control). Built on mafredri's lcm/openlcmd and asustor-platform-driver.</Overview>
+  <Overview>Front panel, fan and CPU control for the ASUSTOR AS7004T NAS: LCD status pages (host name and IP, array, space, temperatures, fan, Plex streams, custom text) with a screen-off timeout, the front buttons with an ASUSTOR-style menu (network, storage and temperature info, spin down, array stop and start, Shutdown and Restart with confirmation), the HDD LED (solid when healthy, blinking on disk activity, fast on a problem), a quiet fan curve that follows the hard drives and the CPU with a fan guard and overheat failsafe, unexpected-reset alerts, a Dashboard fan tile, a CPU clock cap (with a test to find the safe clock) that stops a higher-rated CPU swapped in from resetting the NAS under heavy load, and a CPU vulnerability mitigations on/off setting. All settings are in Settings, User Utilities, AS7004T Front Panel Tools. Needs the asustor Platform Drivers plugin by Terebi42 for the asustor_it87 driver (fan and LED control). Built on mafredri's lcm/openlcmd and asustor-platform-driver.</Overview>
   <PluginURL>https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/tools/as7004t.tools.plg</PluginURL>
   <PluginAuthor>f3bandit</PluginAuthor>
   <Support>https://github.com/f3bandit/unraid-asustor-as7004t/issues</Support>
   <Project>https://github.com/f3bandit/unraid-asustor-as7004t</Project>
   <ReadMe>https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/README.md</ReadMe>
   <Category>Tools:System Drivers:</Category>
-  <ExtraSearchTerms>asustor as7004t lcd fan led front panel</ExtraSearchTerms>
+  <ExtraSearchTerms>asustor as7004t lcd fan led front panel cpu mitigations</ExtraSearchTerms>
   <MinVer>7.2.0</MinVer>
   <Icon>https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/assets/as7004t-tools.svg</Icon>
   <License>MIT</License>

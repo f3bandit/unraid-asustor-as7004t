@@ -7,7 +7,8 @@ header('Cache-Control: no-store');
 function rd($f) { $v = @file_get_contents($f); return $v === false ? null : trim($v); }
 
 $out = ['driver' => false, 'rpm' => null, 'pwm' => null, 'pct' => null, 'cpu_t' => null, 'hdd_t' => null,
-        'curve' => false, 'cap' => null, 'max_mhz' => null, 'turbo' => null, 'watts' => null, 'conflict' => ''];
+        'curve' => false, 'cap' => null, 'max_mhz' => null, 'turbo' => null, 'watts' => null, 'conflict' => '',
+        'alerts' => [], 'last_reset' => null];
 
 foreach (glob('/sys/class/hwmon/hwmon*/name') ?: [] as $n) {
   $name = rd($n); $d = dirname($n);
@@ -34,6 +35,7 @@ foreach ($disks as $disk) {
 $out['hdd_t'] = $max;
 
 exec('pgrep -f "[a]s7004t-fan.sh"', $o, $r); $out['curve'] = ($r === 0);
+exec('pgrep -f "[a]s7004t-fanmeasure.sh"', $om, $rm); $out['measuring'] = ($rm === 0);
 
 // other fan controllers that would fight the curve
 exec('pgrep -f "[d]ynamix.system.autofan|[/]autofan"', $o2, $r2);
@@ -54,4 +56,11 @@ if (is_numeric($e1)) {
   $e2 = rd($e);
   if (is_numeric($e2) && $e2 >= $e1) $out['watts'] = round(($e2 - $e1) / 250000, 1);
 }
-echo json_encode($out);
+// open alerts (not cleared on the settings page) and the last reset, from the alert log
+$out['alerts'] = []; $out['last_reset'] = null;
+foreach (@file('/boot/config/plugins/as7004t.tools/alerts.log', FILE_IGNORE_NEW_LINES) ?: [] as $l) {
+  $c = explode('|', $l, 10);
+  if (count($c) < 10) continue;
+  if ($c[5] === '') $out['alerts'][] = trim("$c[6] $c[7]") . ($c[4] === '' ? '' : ' (ended)');
+  if ($c[1] === 'reset') $out['last_reset'] = ['boot' => $c[3], 'cleared' => $c[5] !== ''];
+}echo json_encode($out);

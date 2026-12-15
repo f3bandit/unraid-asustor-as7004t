@@ -1,15 +1,12 @@
 #!/bin/bash
 # AS7004T Front panel tools: start, stop or restart the LCD/buttons/HDD LED daemon (openlcmd)
-# and the fan curve, and apply the CPU clock cap, with the settings from the plugin's settings page.
+# and the fan curve, apply the CPU clock cap and the CPU vulnerability mitigations setting, and
+# (once per boot) check whether the NAS came back from an unexpected reset.
 # Copyright (C) 2026 f3bandit. MIT License.
-PLG=/usr/local/emhttp/plugins/as7004t.tools
-CFG=/boot/config/plugins/as7004t.tools/as7004t.tools.cfg
+. /usr/local/emhttp/plugins/as7004t.tools/scripts/as7004t-lib.sh
+PLG=$AS7_PLG
 LOG=/var/log/openlcmd.log
 
-load_cfg() {
-  . $PLG/default.cfg
-  [[ -f $CFG ]] && . $CFG
-}
 yn() { [[ $1 == yes ]] && echo true || echo false; }
 log() { logger -t as7004t.tools "$*"; }
 
@@ -20,17 +17,24 @@ driver_ok() {
 }
 
 lcd_start() {
-  local pages=() t=${LCD_TIMEOUT:-0} r=${LCD_ROTATE:-5}
+  local pages=() t=${LCD_TIMEOUT:-0} r=${LCD_ROTATE:-5} text unit=${LCD_TEMP_UNIT:-C}
   [[ $LCD_PAGE_NETWORK == yes ]] && pages+=(network)
   [[ $LCD_PAGE_ARRAY == yes ]] && pages+=(array)
+  [[ $LCD_PAGE_STORAGE == yes ]] && pages+=(storage)
   [[ $LCD_PAGE_TEMPS == yes ]] && pages+=(temps)
   [[ $LCD_PAGE_FAN == yes ]] && pages+=(fan)
+  [[ $LCD_PAGE_PLEX == yes ]] && pages+=(plex)
+  [[ $LCD_PAGE_CUSTOM == yes ]] && pages+=(custom)
   [[ $t =~ ^[0-9]+$ ]] || t=0
   [[ $r =~ ^[0-9]+$ ]] && (( r >= 1 )) || r=5
+  [[ $unit =~ ^(C|F|CF)$ ]] || unit=C
+  text=$(printf '%s' "$LCD_CUSTOM_TEXT" | tr -cd "A-Za-z0-9 .,:;!?'+_/#@%*=()-" | cut -c1-64)
   local IFS=,
   setsid $PLG/bin/openlcmd -timeout "${t}m" -rotate "${r}s" -pages "${pages[*]}" \
-    -hddled=$(yn "$LED_ENABLE") -led-activity=$(yn "$LED_ACTIVITY") -led-fault=$(yn "$LED_FAULT") \
-    -power-menu=$(yn "$BTN_POWER_MENU") -confirm=$(yn "$BTN_CONFIRM") >$LOG 2>&1 </dev/null &
+    -hddled="$(yn "$LED_ENABLE")" -led-activity="$(yn "$LED_ACTIVITY")" -led-fault="$(yn "$LED_FAULT")" \
+    -power-menu="$(yn "$BTN_POWER_MENU")" -confirm="$(yn "$BTN_CONFIRM")" -array-menu="$(yn "$BTN_ARRAY_MENU")" \
+    -temp-unit "$unit" -custom-text "$text" -plex-prefs "$LCD_PLEX_PREFS" \
+    >$LOG 2>&1 </dev/null &
   log "LCD started (timeout ${t} min, pages ${pages[*]:-network}, every ${r} s)"
 }
 lcd_stop() {
@@ -40,6 +44,7 @@ lcd_stop() {
 }
 fan_start() {
   [[ $FAN_ENABLE == yes ]] || { log "fan curve off in settings"; return 0; }
+  pgrep -f as7004t-fanmeasure.sh >/dev/null && { log "fan measurement running: it restarts the fan curve when done"; return 0; }
   setsid $PLG/scripts/as7004t-fan.sh >/dev/null 2>&1 </dev/null &
 }
 fan_stop() {
@@ -55,6 +60,9 @@ fan_stop() {
 cpu_apply() {
   local d=/sys/devices/system/cpu c mhz=${CPU_MAX_MHZ:-2600} turbo=0 khz lo hi
   [[ -r $d/cpu0/cpufreq/cpuinfo_max_freq ]] || { log "CPU cap: no cpufreq driver, nothing set"; return 0; }
+  if [[ $(sed -n 's/^status=//p' $AS7_FLASH/captest/state 2>/dev/null) == running ]] && pgrep -f as7004t-captest.sh >/dev/null; then
+    log "CPU cap: the CPU cap test is running and sets the clock itself"; return 0
+  fi
   lo=$(<$d/cpu0/cpufreq/cpuinfo_min_freq)
   if [[ $CPU_CAP == yes ]]; then
     [[ $mhz =~ ^[0-9]+$ ]] || mhz=2600
@@ -79,10 +87,84 @@ cpu_apply() {
   fi
 }
 
+# CPU vulnerability mitigations (Spectre, Meltdown and the rest): the kernel's default is on.
+# Off adds mitigations=off to the Unraid boot entries (GRUB for internal boot, syslinux for a USB
+# flash boot); it takes effect at the next boot. A copy of each file is kept before the first change.
+mit_apply() {
+  local want=${CPU_MITIGATIONS:-on} f changed
+  for f in /boot/grub/grub.cfg /boot/syslinux/syslinux.cfg; do
+    [[ -f $f ]] || continue
+    [[ -f $f.as7004t-bak ]] || cp -p "$f" "$f.as7004t-bak"
+    changed=$f.as7004t-new
+    if [[ $f == */grub.cfg ]]; then
+      if [[ $want == off ]]; then
+        sed -E '/^[[:space:]]*linux[[:space:]]+[^[:space:]]*bzimage/{/(^|[[:space:]])mitigations=off([[:space:]]|$)/!s/$/ mitigations=off/}' "$f" > "$changed"
+      else
+        sed -E '/^[[:space:]]*linux[[:space:]]+[^[:space:]]*bzimage/s/[[:space:]]+mitigations=off([[:space:]]|$)/\1/' "$f" > "$changed"
+      fi
+    else
+      if [[ $want == off ]]; then
+        sed -E '/^[[:space:]]*append[[:space:]]/{/(^|[[:space:]])mitigations=off([[:space:]]|$)/!s/$/ mitigations=off/}' "$f" > "$changed"
+      else
+        sed -E '/^[[:space:]]*append[[:space:]]/s/[[:space:]]+mitigations=off([[:space:]]|$)/\1/' "$f" > "$changed"
+      fi
+    fi
+    # only replace the file when the edit kept every line
+    if [[ -s $changed ]] && [[ $(wc -l < "$changed") == $(wc -l < "$f") ]]; then
+      if ! cmp -s "$f" "$changed"; then
+        cat "$changed" > "$f"; sync
+        log "CPU mitigations $want in $f: takes effect at the next boot"
+      fi
+    else
+      log "CPU mitigations: could not edit $f, left as it was"
+    fi
+    rm -f "$changed"
+  done
+}
+
+# Once per boot: did the NAS come back from a reset without a clean shutdown? Unraid's own check
+# (emhttpd logs "unclean shutdown detected") decides. The last lines before the reset are kept
+# from the flash copy of the syslog when "Mirror syslog to flash" is on, and the reset goes in the alert log.
+reset_check() {
+  [[ -f $AS7_TMP/boot-checked ]] && return 0
+  mkdir -p $AS7_TMP; touch $AS7_TMP/boot-checked
+  (
+    for _ in $(seq 150); do [[ -s /var/local/emhttp/var.ini ]] && break; sleep 2; done
+    sleep 15
+    captest=$($PLG/scripts/as7004t-captest.sh boot-check 2>/dev/null)
+    grep -q 'emhttpd: unclean shutdown detected' /var/log/syslog || exit 0
+    [[ $RESET_ALERT == yes ]] || exit 0
+    local d=$AS7_FLASH/resets prev=/boot/logs/syslog-previous now last file=""
+    mkdir -p $d
+    now=$(date '+%F %T')
+    if [[ -s $prev ]]; then
+      last=$(tail -n 1 $prev | cut -c1-15)
+      file=reset-$(date '+%Y%m%d-%H%M%S').log
+      tail -n 80 $prev > $d/$file
+    else
+      last="unknown"
+    fi
+    log "unexpected reset before this boot$([[ -n $captest ]] && echo " (CPU cap test at $captest MHz)"); last log line: $last"
+    as7_beep reset
+    if [[ -n $captest ]]; then
+      # the CPU cap test caused it, and sent its own notification
+      as7_alert event reset warning "RESET: CAP TEST" "at $captest MHz" \
+        "The NAS reset during the CPU cap test at $captest MHz (last log line before it: $last). See the test's recommendation." "$file"
+    else
+      as7_alert event reset alert "RESET DETECTED" "at ${last:0:12}" \
+        "Unexpected reset: no clean shutdown before the boot at $now; last log line before it: $last" "$file"
+      as7_notify alert "AS7004T restarted unexpectedly" "No clean shutdown before this boot; last log line before it: $last" \
+        "The last lines before the reset are with the alert on the settings page. If this repeats, check the CPU clock cap, the power supply and the UPS."
+    fi
+  ) </dev/null >/dev/null 2>&1 &
+}
+
 case "$1" in
   start)
-    load_cfg
+    as7_load_cfg
     cpu_apply
+    mit_apply
+    reset_check
     driver_ok || log "asustor_it87 driver not loaded: install Terebi42's asustor Platform Drivers plugin; fan and HDD LED control are off"
     lcd_stop; fan_stop
     lcd_start
@@ -90,11 +172,16 @@ case "$1" in
     ;;
   stop)   lcd_stop; fan_stop ;;
   restart) "$0" stop; "$0" start ;;
+  cpu)    as7_load_cfg; cpu_apply ;;
+  uninstall-boot)   # plugin removal: mitigations back on if this plugin turned them off
+    as7_load_cfg
+    if [[ $CPU_MITIGATIONS == off ]]; then CPU_MITIGATIONS=on; mit_apply; echo "CPU mitigations: back on at the next boot"; fi ;;
   status)
     pgrep -x openlcmd >/dev/null && echo "openlcmd: running" || echo "openlcmd: stopped"
     pgrep -f as7004t-fan.sh >/dev/null && echo "fan curve: running" || echo "fan curve: stopped"
     echo "cpu: max $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null || echo 0) / 1000 )) MHz, no_turbo $(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || echo -)"
+    grep -qw 'mitigations=off' /proc/cmdline && echo "mitigations: off" || echo "mitigations: on"
     ;;
-  *) echo "usage: $0 start|stop|restart|status"; exit 1 ;;
+  *) echo "usage: $0 start|stop|restart|cpu|status"; exit 1 ;;
 esac
 exit 0

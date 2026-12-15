@@ -1,3 +1,315 @@
+diff --git a/cmd/openlcmd/alerts.go b/cmd/openlcmd/alerts.go
+new file mode 100644
+index 0000000..3536676
+--- /dev/null
++++ b/cmd/openlcmd/alerts.go
+@@ -0,0 +1,186 @@
++package main
++
++// The plugin's alert log (/boot/config/plugins/as7004t.tools/alerts.log,
++// written by as7004t-alert.sh): while any alert is not cleared on the
++// settings page, the home screen shows only the alerts. This file also
++// raises and resolves alerts for disk problems Unraid reports.
++
++import (
++	"bufio"
++	"context"
++	"fmt"
++	"log"
++	"os"
++	"os/exec"
++	"strconv"
++	"strings"
++	"time"
++)
++
++const (
++	alertLog    = "/boot/config/plugins/as7004t.tools/alerts.log"
++	alertScript = "/usr/local/emhttp/plugins/as7004t.tools/scripts/as7004t-alert.sh"
++)
++
++type alert struct {
++	id, key, severity, raised, resolved, cleared, lcd1, lcd2, file, message string
++}
++
++// openAlerts returns the alerts not cleared yet, oldest first.
++func openAlerts() []alert {
++	f, err := os.Open(alertLog)
++	if err != nil {
++		return nil
++	}
++	defer f.Close()
++	var out []alert
++	s := bufio.NewScanner(f)
++	for s.Scan() {
++		c := strings.Split(s.Text(), "|")
++		if len(c) < 10 || c[5] != "" {
++			continue
++		}
++		out = append(out, alert{c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], strings.Join(c[9:], "|")})
++	}
++	return out
++}
++
++// alertPages: a summary page, then each open alert. A resolved alert (the
++// problem has ended) shows "(ended)" on the summary count.
++func alertPages(open []alert) []func() (string, string) {
++	if len(open) == 0 {
++		return nil
++	}
++	ongoing := 0
++	for _, a := range open {
++		if a.resolved == "" {
++			ongoing++
++		}
++	}
++	top := fmt.Sprintf("ALERTS: %d", len(open))
++	if ongoing > 0 && ongoing < len(open) {
++		top = fmt.Sprintf("ALERTS: %d (%d on)", len(open), ongoing)
++	}
++	pages := []func() (string, string){func() (string, string) { return top, "clear in Unraid" }}
++	for _, a := range open {
++		a := a
++		pages = append(pages, func() (string, string) { return a.lcd1, a.lcd2 })
++	}
++	return pages
++}
++
++type diskProblem struct{ key, lcd1, lcd2, message string }
++
++var diskStatusText = map[string]string{
++	"DISK_DSBL":       "disabled",
++	"DISK_DSBL_NEW":   "dsbl new",
++	"DISK_NP_MISSING": "missing",
++	"DISK_NP_DSBL":    "missing",
++	"DISK_INVALID":    "invalid",
++	"DISK_WRONG":      "wrong",
++}
++
++// diskProblems lists what Unraid reports wrong with the assigned disks and
++// pools: a disabled, missing or wrong disk, read/write errors, a pool that
++// is not ONLINE, and SMART warnings not acknowledged in the web UI.
++func diskProblems() []diskProblem {
++	var out []diskProblem
++	for name, d := range readIniSections("/var/local/emhttp/disks.ini") {
++		st := d["status"]
++		assigned := d["device"] != "" || d["id"] != ""
++		switch {
++		case st == "" || st == "DISK_OK" || !assigned:
++		case st == "DISK_NP" || st == "DISK_NP_DSBL" && d["id"] == "":
++			// empty slot, e.g. no parity drive
++		default:
++			txt := diskStatusText[st]
++			if txt == "" {
++				txt = strings.ToLower(strings.TrimPrefix(st, "DISK_"))
++			}
++			out = append(out, diskProblem{"disk_" + name, "DISK PROBLEM", name + " " + txt,
++				fmt.Sprintf("Unraid reports %s (%s) as %s (%s)", name, d["device"], txt, st)})
++		}
++		if n, _ := strconv.Atoi(d["numErrors"]); n > 0 && d["device"] != "" {
++			out = append(out, diskProblem{"errors_" + name, "DISK ERRORS", fmt.Sprintf("%s %d err", name, n),
++				fmt.Sprintf("Unraid counts %d read/write errors on %s (%s)", n, name, d["device"])})
++		}
++	}
++	mon := readIniSections("/var/local/emhttp/monitor.ini")
++	for pool, st := range mon["poolsstatus"] {
++		if st != "" && st != "ONLINE" {
++			out = append(out, diskProblem{"pool_" + pool, "POOL PROBLEM", pool + " " + strings.ToLower(st),
++				fmt.Sprintf("Pool %s is %s", pool, st)})
++		}
++	}
++	warned := map[string]bool{}
++	acked := map[string]bool{}
++	for k, v := range mon["smart"] {
++		dev, attr, ok := strings.Cut(k, ".")
++		if !ok {
++			continue
++		}
++		if attr == "ack" {
++			acked[dev] = v == "true"
++		} else {
++			warned[dev] = true
++		}
++	}
++	for dev := range warned {
++		if !acked[dev] {
++			out = append(out, diskProblem{"smart_" + dev, "SMART WARNING", dev,
++				fmt.Sprintf("Unraid reports a SMART warning on %s that has not been acknowledged", dev)})
++		}
++	}
++	return out
++}
++
++var diskKeyPrefixes = []string{"disk_", "errors_", "pool_", "smart_"}
++
++// watchDisks raises an alert for each disk problem (Unraid sends its own
++// notification, so none here) and resolves the ones that have gone away.
++func watchDisks(ctx context.Context) {
++	run := func(args ...string) {
++		if err := exec.Command(alertScript, args...).Run(); err != nil {
++			if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
++				return // raise: already open
++			}
++			log.Printf("alert %s: %v", args[0], err)
++		}
++	}
++	t := time.NewTicker(30 * time.Second)
++	defer t.Stop()
++	seen := map[string]int{} // consecutive checks a problem has been there
++	for {
++		if v := readIni("/var/local/emhttp/var.ini"); v["mdState"] != "" {
++			now := map[string]bool{}
++			for _, p := range diskProblems() {
++				now[p.key] = true
++				// raise only after two checks in a row, so a passing state
++				// while the array starts does not become an alert
++				if seen[p.key]++; seen[p.key] >= 2 {
++					run("raise", p.key, "alert", p.lcd1, p.lcd2, p.message)
++				}
++			}
++			for k := range seen {
++				if !now[k] {
++					delete(seen, k)
++				}
++			}
++			for _, a := range openAlerts() {
++				if a.resolved != "" || now[a.key] {
++					continue
++				}
++				for _, pre := range diskKeyPrefixes {
++					if strings.HasPrefix(a.key, pre) {
++						run("resolve", a.key)
++					}
++				}
++			}
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-t.C:
++		}
++	}
++}
+diff --git a/cmd/openlcmd/beep.go b/cmd/openlcmd/beep.go
+new file mode 100644
+index 0000000..51b2826
+--- /dev/null
++++ b/cmd/openlcmd/beep.go
+@@ -0,0 +1,114 @@
++package main
++
++// Front-panel buzzer for the ASUSTOR AS7004T. ADM's hardware library
++// (libdenlow, Intel_Milstead_Set_Buzzer) beeps through the board's PC
++// speaker: PIT channel 2 for the tone and port 0x61 to switch it on and
++// off. Linux's built-in pcspkr driver drives the same hardware and offers
++// it as an input device named "PC Speaker", which takes tones as EV_SND /
++// SND_TONE events (value = frequency in Hz, 0 = silence).
++
++import (
++	"bufio"
++	"encoding/binary"
++	"fmt"
++	"os"
++	"regexp"
++	"strings"
++	"time"
++)
++
++const (
++	evSnd   = 0x12
++	sndTone = 0x02
++)
++
++// beepPatterns: tone (Hz), on time, off time, repeats.
++var beepPatterns = map[string]struct {
++	hz      int32
++	on, off time.Duration
++	n       int
++}{
++	"fail":  {1000, 800 * time.Millisecond, 300 * time.Millisecond, 3}, // fan failed: three long
++	"hot":   {2000, 150 * time.Millisecond, 100 * time.Millisecond, 4}, // overheating: four quick
++	"reset": {1500, 400 * time.Millisecond, 300 * time.Millisecond, 2}, // unexpected reset: two
++	"once":  {1000, 300 * time.Millisecond, 0, 1},                      // fan stalled and recovered: one
++}
++
++var eventRe = regexp.MustCompile(`\bevent\d+\b`)
++
++// speakerDevice finds the PC speaker's event device.
++func speakerDevice() (string, error) {
++	f, err := os.Open("/proc/bus/input/devices")
++	if err != nil {
++		return "", err
++	}
++	defer f.Close()
++	s := bufio.NewScanner(f)
++	found := false
++	for s.Scan() {
++		l := s.Text()
++		switch {
++		case strings.HasPrefix(l, "N: "):
++			found = strings.Contains(l, `Name="PC Speaker"`)
++		case found && strings.HasPrefix(l, "H: "):
++			if ev := eventRe.FindString(l); ev != "" {
++				return "/dev/input/" + ev, nil
++			}
++		}
++	}
++	return "", fmt.Errorf("no PC Speaker input device (pcspkr driver)")
++}
++
++// beep plays one of beepPatterns on the PC speaker.
++func beep(pattern string) error {
++	p, ok := beepPatterns[pattern]
++	if !ok {
++		return fmt.Errorf("unknown beep pattern %q", pattern)
++	}
++	dev, err := speakerDevice()
++	if err != nil {
++		return err
++	}
++	f, err := os.OpenFile(dev, os.O_WRONLY, 0)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	tone := func(hz int32) error {
++		// struct input_event on x86_64: timeval (two int64), type, code (uint16), value (int32)
++		ev := struct {
++			Sec, Usec  int64
++			Type, Code uint16
++			Value      int32
++		}{Type: evSnd, Code: sndTone, Value: hz}
++		return binary.Write(f, binary.LittleEndian, ev)
++	}
++	defer tone(0)
++	for i := 0; i < p.n; i++ {
++		if err := tone(p.hz); err != nil {
++			return err
++		}
++		time.Sleep(p.on)
++		tone(0)
++		if i < p.n-1 {
++			time.Sleep(p.off)
++		}
++	}
++	return nil
++}
++
++// muteFile is touched on every front-button press; the plugin's alarms do
++// not repeat after a press until a new problem starts.
++const muteFile = "/tmp/as7004t/beep_mute"
++
++func touchMute() {
++	if err := os.MkdirAll("/tmp/as7004t", 0o755); err != nil {
++		return
++	}
++	now := time.Now()
++	if err := os.Chtimes(muteFile, now, now); err != nil {
++		if f, err := os.Create(muteFile); err == nil {
++			f.Close()
++		}
++	}
++}
 diff --git a/cmd/openlcmd/led.go b/cmd/openlcmd/led.go
 new file mode 100644
 index 0000000..a9a4bfd
@@ -209,18 +521,29 @@ index 0000000..a9a4bfd
 +	}
 +}
 diff --git a/cmd/openlcmd/main.go b/cmd/openlcmd/main.go
-index eac4d33..44f343e 100644
+index eac4d33..6550cd8 100644
 --- a/cmd/openlcmd/main.go
 +++ b/cmd/openlcmd/main.go
-@@ -5,6 +5,7 @@ import (
+@@ -3,10 +3,13 @@ package main
+ import (
+ 	"context"
  	"flag"
++	"fmt"
  	"log"
  	"os"
 +	"os/exec"
  	"os/signal"
  	"strings"
++	"sync"
  	"syscall"
-@@ -23,10 +24,17 @@ const (
+ 	"time"
+ 
+@@ -19,20 +22,54 @@ import (
+ 
+ const (
+ 	program = "openlcmd"
+-	version = "v0.0.1"
++	version = "v0.1.0"
  )
  
  func main() {
@@ -230,22 +553,57 @@ index eac4d33..44f343e 100644
  	enableUinput := flag.Bool("uinput", false, "Relay button presses via uinput virtual keyboard (/devices/virtual/input)")
 +	timeout := flag.Duration("timeout", 0, "Turn the display off after this long without activity (0 = always on)")
 +	rotate := flag.Duration("rotate", 5*time.Second, "Time each status page stays on the home screen")
-+	pageList := flag.String("pages", "network,array,temps,fan", "Status pages on the home screen, in order (network, array, temps, fan)")
++	pageList := flag.String("pages", "network,array,temps,fan", "Status pages on the home screen, in order (network, array, storage, temps, fan, plex, custom)")
 +	hddLed := flag.Bool("hddled", true, "Drive the front-panel HDD LED (off: leave it in the firmware's slow blink)")
 +	ledActivity := flag.Bool("led-activity", true, "HDD LED blinks at 2 Hz while the disks are busy")
 +	ledFault := flag.Bool("led-fault", true, "HDD LED blinks fast on a disk, pool or SMART problem")
 +	powerMenu := flag.Bool("power-menu", true, "Show Shutdown and Restart under System in the button menu")
-+	confirm := flag.Bool("confirm", true, "Ask for confirmation before Shutdown and Restart")
++	confirm := flag.Bool("confirm", true, "Ask for confirmation before Shutdown, Restart and the array and disk actions")
++	arrayMenu := flag.Bool("array-menu", true, "Show Start/Stop array and Spin down disks under System")
++	customText := flag.String("custom-text", "", "Custom text for the 'custom' page (up to 64 characters)")
++	unit := flag.String("temp-unit", "C", "Temperature unit: C, F or CF (both)")
++	prefs := flag.String("plex-prefs", plexPrefs, "Plex Media Server Preferences.xml (for the local server's token)")
++	beepPattern := flag.String("beep", "", "Beep on the PC speaker and exit: fail, hot, reset or once")
++	dump := flag.Bool("dump", false, "Print every status page and Info screen as the panel shows them, and exit (no panel needed)")
  
  	flag.Parse()
  
-@@ -62,106 +70,153 @@ func main() {
++	switch strings.ToUpper(*unit) {
++	case "F", "CF":
++		tempUnit = strings.ToUpper(*unit)
++	}
++	plexPrefs = *prefs
++	if len(*customText) > 64 {
++		*customText = (*customText)[:64]
++	}
++
+ 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+ 	defer cancel()
+ 
++	if *dump {
++		dumpAll(ctx, *customText)
++		return
++	}
++	if *beepPattern != "" {
++		if err := beep(*beepPattern); err != nil {
++			fmt.Fprintln(os.Stderr, program+": "+err.Error())
++			os.Exit(1)
++		}
++		return
++	}
++
+ 	flags := log.Flags()
+ 	if *enableSystemd {
+ 		flags ^= (log.Ldate | log.Ltime)
+@@ -62,106 +99,309 @@ func main() {
  		defer kbd.Close()
  	}
  
 +	monitor.ActivityTimeout = *timeout
  	mon := monitor.New(ctx, program, m, kbd)
  	defer mon.Close()
++	// Any front button silences the plugin's repeating alarm beeps.
++	mon.SetOnButton(touchMute)
  
 -	mon.SetHome(func(ctx context.Context) error {
 -		hostname, err := os.Hostname()
@@ -253,12 +611,36 @@ index eac4d33..44f343e 100644
 -			hostname = "Unknown"
 -			log.Printf("hostname check failed: %v", err)
 -		}
--
++	go watchDisks(ctx)
+ 
 -		ipaddr := "0.0.0.0"
 -		netif, err := net.InterfacesWithContext(ctx)
 -		if err != nil {
 -			return err
--		}
++	ledDone := make(chan struct{})
++	if *hddLed {
++		go func() { runHDDLed(ctx, ledOptions{activity: *ledActivity, fault: *ledFault}); close(ledDone) }()
++	} else {
++		close(ledDone)
++	}
++	defer func() { cancel(); <-ledDone }()
++
++	dt := &diskTemps{}
++	allPages := map[string]func() (string, string){
++		"network": func() (string, string) { return hostIP(ctx) },
++		"array":   arrayLines,
++		"storage": storageLines,
++		"temps":   func() (string, string) { return tempLines(dt) },
++		"fan":     func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() },
++		"plex":    plexLines,
++	}
++	var pages []func() (string, string)
++	for _, name := range strings.Split(*pageList, ",") {
++		name = strings.TrimSpace(name)
++		if name == "custom" {
++			pages = append(pages, customPages(*customText)...)
++			continue
+ 		}
 -		for _, i := range netif {
 -			if i.Name == "lo" || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "docker") || strings.HasPrefix(i.Name, "veth") {
 -				continue
@@ -276,24 +658,7 @@ index eac4d33..44f343e 100644
 -					break
 -				}
 -			}
-+	ledDone := make(chan struct{})
-+	if *hddLed {
-+		go func() { runHDDLed(ctx, ledOptions{activity: *ledActivity, fault: *ledFault}); close(ledDone) }()
-+	} else {
-+		close(ledDone)
-+	}
-+	defer func() { cancel(); <-ledDone }()
-+
-+	dt := &diskTemps{}
-+	allPages := map[string]func() (string, string){
-+		"network": func() (string, string) { return hostIP(ctx) },
-+		"array":   arrayLines,
-+		"temps":   func() (string, string) { return tempLines(dt) },
-+		"fan":     func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() },
-+	}
-+	var pages []func() (string, string)
-+	for _, name := range strings.Split(*pageList, ",") {
-+		if p, ok := allPages[strings.TrimSpace(name)]; ok {
++		if p, ok := allPages[name]; ok {
 +			pages = append(pages, p)
  		}
 +	}
@@ -303,7 +668,18 @@ index eac4d33..44f343e 100644
  
 -		setDisplay(mon, lcm.DisplayTop, 0, hostname)
 -		setDisplay(mon, lcm.DisplayBottom, 0, ipaddr)
-+	var page int
++	// While any alert is not cleared on the settings page, the home screen
++	// shows only the alerts; otherwise the chosen pages.
++	var (
++		mu   sync.Mutex
++		page int
++	)
++	rotation := func() []func() (string, string) {
++		if a := alertPages(openAlerts()); len(a) > 0 {
++			return a
++		}
++		return pages
++	}
 +	show := func(p func() (string, string)) {
 +		top, bottom := p()
 +		setDisplay(mon, lcm.DisplayTop, 0, top)
@@ -314,13 +690,20 @@ index eac4d33..44f343e 100644
 +	send(mon, lcm.DisplayOn)
  
 +	mon.SetHome(func(ctx context.Context) error {
-+		show(pages[page%len(pages)])
++		r := rotation()
++		mu.Lock()
++		p := r[((page%len(r))+len(r))%len(r)]
++		mu.Unlock()
++		show(p)
  		return nil
  	})
--
--	mon.SetMenu(
--		monitor.MenuItem{
--			Name: "Main",
++	// Up and Down on the home screen flip through the pages.
++	mon.SetHomeNav(func(dir int) {
++		mu.Lock()
++		page += dir
++		mu.Unlock()
++		mon.RefreshHome()
++	})
 +	go func() {
 +		t := time.NewTicker(*rotate)
 +		defer t.Stop()
@@ -329,36 +712,100 @@ index eac4d33..44f343e 100644
 +			case <-ctx.Done():
 +				return
 +			case <-t.C:
++				mu.Lock()
 +				page++
++				mu.Unlock()
 +				mon.RefreshHome()
 +			}
 +		}
 +	}()
 +
-+	// infoPage shows one status page for a few seconds from the Info menu.
-+	infoPage := func(name, key string) monitor.MenuItem {
++	// screen shows two lines for a few seconds (an Info entry).
++	screen := func(top, bottom string, d time.Duration) {
++		setDisplay(mon, lcm.DisplayTop, 0, top)
++		setDisplay(mon, lcm.DisplayBottom, 0, bottom)
++		time.Sleep(d)
++	}
++	infoPage := func(name string, p func() (string, string)) monitor.MenuItem {
 +		return monitor.MenuItem{Name: name, Func: func(context.Context) error {
-+			show(allPages[key])
-+			time.Sleep(4 * time.Second)
++			t, b := p()
++			screen(t, b, 4*time.Second)
 +			return nil
 +		}}
 +	}
-+	menu := []monitor.MenuItem{
-+		{
-+			Name: "Info",
-+			SubMenu: []monitor.MenuItem{
-+				infoPage("Network", "network"),
-+				infoPage("Array", "array"),
-+				infoPage("Temperatures", "temps"),
-+				infoPage("Fan", "fan"),
-+			},
-+		},
++
++	// Info menu, laid out like ASUSTOR's LCD menu (plus Alerts): Network (each
++	// interface's address and subnet mask), Storage (array and each
++	// disk), Temperature (CPU, board, each disk), plus Fan and Plex.
++	info := []monitor.MenuItem{
++		{Name: "Alerts", Dynamic: func() []monitor.MenuItem {
++			var items []monitor.MenuItem
++			for _, a := range openAlerts() {
++				a := a
++				items = append(items, monitor.MenuItem{Name: a.lcd1, Func: func(context.Context) error {
++					screen(a.lcd1, a.lcd2, 3*time.Second)
++					when, state := a.raised, "ongoing"
++					if len(when) >= 16 {
++						when = when[5:16] // MM-DD HH:MM
++					}
++					if a.resolved != "" {
++						state = "ended"
++					}
++					screen(when, state, 3*time.Second)
++					return nil
++				}})
++			}
++			return items
++		}},
++		{Name: "Network", Dynamic: func() []monitor.MenuItem {
++			var items []monitor.MenuItem
++			for _, i := range ifaces(ctx) {
++				i := i
++				items = append(items, monitor.MenuItem{Name: i.name, Func: func(context.Context) error {
++					screen(i.ip, i.mask, 4*time.Second)
++					return nil
++				}})
++			}
++			return items
++		}},
++		{Name: "Storage", Dynamic: func() []monitor.MenuItem {
++			items := []monitor.MenuItem{infoPage("Array", storageLines)}
++			for _, d := range disks() {
++				d := d
++				items = append(items, infoPage(d.name, func() (string, string) { return diskStorageLines(d) }))
++			}
++			return items
++		}},
++		{Name: "Temperature", Dynamic: func() []monitor.MenuItem {
++			items := []monitor.MenuItem{
++				infoPage("CPU", func() (string, string) {
++					if t, ok := cpuTemp(); ok {
++						return "CPU", tempStr(t)
++					}
++					return "CPU", "n/a"
++				}),
++			}
++			for n, bt := range boardTemps() {
++				name, bt := fmt.Sprintf("Board %d", n+1), bt
++				items = append(items, infoPage(name, func() (string, string) { return name, tempStr(bt) }))
++			}
++			for _, d := range disks() {
++				d := d
++				items = append(items, infoPage(d.name, func() (string, string) { return diskTempLines(d) }))
++			}
++			return items
++		}},
++		infoPage("Array state", arrayLines),
++		infoPage("Fan", func() (string, string) { return "Fan", strings.TrimPrefix(fanLine(), "Fan ") }),
++		infoPage("Plex", plexLines),
 +	}
-+	if *powerMenu {
-+		menu = append(menu, monitor.MenuItem{
-+			Name: "System",
- 			SubMenu: []monitor.MenuItem{
- 				{
++	menu := []monitor.MenuItem{{Name: "Info", SubMenu: info}}
+ 
+-	mon.SetMenu(
+-		monitor.MenuItem{
+-			Name: "Main",
+-			SubMenu: []monitor.MenuItem{
+-				{
 -					Name: "Info",
 -					SubMenu: []monitor.MenuItem{
 -						{
@@ -367,15 +814,18 @@ index eac4d33..44f343e 100644
 -								return nil
 -							},
 -						},
-+					Name:    "Shutdown",
-+					Confirm: *confirm,
-+					Func: func(ctx context.Context) error {
-+						setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
-+						setDisplay(mon, lcm.DisplayBottom, 0, "")
-+						return exec.Command("/sbin/poweroff").Start()
- 					},
+-					},
++	var system []monitor.MenuItem
++	if *arrayMenu {
++		system = append(system,
++			monitor.MenuItem{
++				Name:    "Spin down disks",
++				Confirm: *confirm,
++				Func: func(context.Context) error {
++					screen("Spinning down", "all disks", 2*time.Second)
++					return emcmd("cmdSpinDownAll=Apply")
  				},
- 				{
+-				{
 -					Name: "System",
 -					SubMenu: []monitor.MenuItem{
 -						{
@@ -398,13 +848,18 @@ index eac4d33..44f343e 100644
 -								return nil
 -							},
 -						},
-+					Name:    "Restart",
-+					Confirm: *confirm,
-+					Func: func(ctx context.Context) error {
-+						setDisplay(mon, lcm.DisplayTop, 0, "Restarting...")
-+						setDisplay(mon, lcm.DisplayBottom, 0, "")
-+						return exec.Command("/sbin/reboot").Start()
- 					},
+-					},
++			},
++			monitor.MenuItem{
++				Name:    "Stop array",
++				Confirm: *confirm,
++				Func: func(context.Context) error {
++					if st, _ := arrayState(); st != "STARTED" {
++						screen("Array is not", "started", 3*time.Second)
++						return nil
++					}
++					screen("Stopping array", "please wait", 2*time.Second)
++					return emcmd("cmdStop=Stop")
  				},
 -				{
 -					Name: program,
@@ -419,21 +874,80 @@ index eac4d33..44f343e 100644
 -						},
 -					},
 +			},
-+		})
++			monitor.MenuItem{
++				Name:    "Start array",
++				Confirm: *confirm,
++				Func: func(context.Context) error {
++					st, missing := arrayState()
++					if st != "STOPPED" {
++						screen("Array is not", "stopped", 3*time.Second)
++						return nil
++					}
++					if missing > 0 {
++						// Never start with a missing disk from the panel:
++						// that needs the web UI.
++						screen(fmt.Sprintf("%d disk missing", missing), "use the web UI", 4*time.Second)
++						return nil
++					}
++					screen("Starting array", "please wait", 2*time.Second)
++					return emcmd("startState=STOPPED&cmdStart=Start")
+ 				},
+ 			},
++		)
 +	}
++	system = append(system, monitor.MenuItem{
++		Name: "Fan full 5 min",
++		Func: func(context.Context) error {
++			if err := fanOverride(5 * time.Minute); err != nil {
++				screen("Fan override", "failed", 3*time.Second)
++				return err
++			}
++			screen("Fan full speed", "for 5 minutes", 3*time.Second)
++			return nil
+ 		},
+-	)
++	})
++	if *powerMenu {
++		system = append(system,
++			monitor.MenuItem{
++				Name:    "Shutdown",
++				Confirm: *confirm,
++				Func: func(ctx context.Context) error {
++					setDisplay(mon, lcm.DisplayTop, 0, "Shutting down...")
++					setDisplay(mon, lcm.DisplayBottom, 0, "")
++					return exec.Command("/sbin/poweroff").Start()
++				},
++			},
++			monitor.MenuItem{
++				Name:    "Restart",
++				Confirm: *confirm,
++				Func: func(ctx context.Context) error {
++					setDisplay(mon, lcm.DisplayTop, 0, "Restarting...")
++					setDisplay(mon, lcm.DisplayBottom, 0, "")
++					return exec.Command("/sbin/reboot").Start()
++				},
++			},
++		)
++	}
++	menu = append(menu, monitor.MenuItem{Name: "System", SubMenu: system})
 +	menu = append(menu, monitor.MenuItem{
-+		Name: program,
++		Name: "Display",
 +		SubMenu: []monitor.MenuItem{
++			{
++				Name: "Screen off",
++				Func: func(context.Context) error {
++					mon.ScreenOff()
++					return nil
++				},
++			},
 +			{
 +				Name: "Version",
 +				Func: func(_ context.Context) error {
-+					setDisplay(mon, lcm.DisplayBottom, 0, program+" "+version)
-+					time.Sleep(3 * time.Second)
++					screen(program, version, 3*time.Second)
 +					return nil
- 				},
- 			},
- 		},
--	)
++				},
++			},
++		},
 +	})
 +	mon.SetMenu(monitor.MenuItem{Name: "Main", SubMenu: menu})
  
@@ -472,10 +986,10 @@ index eac4d33..44f343e 100644
  	err := m.Send(b)
  	if err != nil {
 diff --git a/cmd/openlcmd/monitor/menu.go b/cmd/openlcmd/monitor/menu.go
-index 282d75f..e929467 100644
+index 282d75f..18ff989 100644
 --- a/cmd/openlcmd/monitor/menu.go
 +++ b/cmd/openlcmd/monitor/menu.go
-@@ -27,6 +27,10 @@ func newMenu(lcm *lcm.LCM, home UpdateDisplayFunc, item MenuItem) *menu {
+@@ -27,13 +27,18 @@ func newMenu(lcm *lcm.LCM, home UpdateDisplayFunc, item MenuItem) *menu {
  	return m
  }
  
@@ -485,12 +999,135 @@ index 282d75f..e929467 100644
 +
  func (m *menu) close() {
  	m.state = menuState{}
++	m.history = nil
  	m.draw()
+ }
+ 
+ func (m *menu) up() {
+-	if m.state.item == nil {
++	if m.state.item == nil || len(m.state.item.SubMenu) == 0 {
+ 		return
+ 	}
+ 	m.state.index--
+@@ -48,6 +53,9 @@ func (m *menu) down() {
+ 		m.draw()
+ 		return
+ 	}
++	if len(m.state.item.SubMenu) == 0 {
++		return
++	}
+ 	m.state.index++
+ 	if m.state.index > len(m.state.item.SubMenu)-1 {
+ 		m.state.index = 0
+@@ -71,6 +79,9 @@ func (m *menu) enter() {
+ 		m.draw()
+ 		return
+ 	}
++	if len(m.state.item.SubMenu) == 0 {
++		return
++	}
+ 	if m.state.confirm {
+ 		m.state.item.SubMenu[m.state.index].Func(context.Background())
+ 		return
+@@ -80,6 +91,10 @@ func (m *menu) enter() {
+ 	m.state = menuState{
+ 		item: &m.state.item.SubMenu[m.state.index],
+ 	}
++	// Submenus built when opened, e.g. one entry per disk or interface.
++	if m.state.item.Dynamic != nil {
++		m.state.item.SubMenu = m.state.item.Dynamic()
++	}
+ 	if m.state.item.Func != nil {
+ 		if m.state.item.Confirm {
+ 			m.confirm()
+@@ -90,8 +105,10 @@ func (m *menu) enter() {
+ 			log.Println(err)
+ 		}
+ 
+-		m.history = nil
+-		m.state = menuState{}
++		// Stay in the menu the item was picked from, so the next entry
++		// (e.g. the next disk) is one button press away.
++		m.state = m.history[len(m.history)-1]
++		m.history = m.history[:len(m.history)-1]
+ 	}
+ 
+ 	m.draw()
+@@ -102,12 +119,23 @@ func (m *menu) draw() {
+ 		m.home(context.Background())
+ 		return
+ 	}
+-	top, _ := lcm.SetDisplay(lcm.DisplayTop, 0, m.state.item.Name)
+-	bottom, _ := lcm.SetDisplay(lcm.DisplayBottom, 0, fmt.Sprintf(">%s", m.state.item.SubMenu[m.state.index].Name))
++	bottomText := "(none)"
++	if len(m.state.item.SubMenu) > 0 {
++		bottomText = fmt.Sprintf(">%s", m.state.item.SubMenu[m.state.index].Name)
++	}
++	top, _ := lcm.SetDisplay(lcm.DisplayTop, 0, clip(m.state.item.Name))
++	bottom, _ := lcm.SetDisplay(lcm.DisplayBottom, 0, clip(bottomText))
+ 	m.lcm.Send(top)
+ 	m.lcm.Send(bottom)
+ }
+ 
++func clip(s string) string {
++	if len(s) > 16 {
++		return s[:16]
++	}
++	return s
++}
++
+ func (m *menu) confirm() {
+ 	fn := m.state.item.Func
+ 	m.state = menuState{
+@@ -115,6 +143,14 @@ func (m *menu) confirm() {
+ 		item: &MenuItem{
+ 			Name: "Are you sure?",
+ 			SubMenu: []MenuItem{
++				{
++					Name: "No",
++					Func: func(context.Context) error {
++						// Restore previous state.
++						m.back()
++						return nil
++					},
++				},
+ 				{
+ 					Name: "Yes",
+ 					Func: func(ctx context.Context) error {
+@@ -125,14 +161,6 @@ func (m *menu) confirm() {
+ 						return err
+ 					},
+ 				},
+-				{
+-					Name: "No",
+-					Func: func(context.Context) error {
+-						// Restore previous state.
+-						m.back()
+-						return nil
+-					},
+-				},
+ 			},
+ 		},
+ 	}
+@@ -144,4 +172,6 @@ type MenuItem struct {
+ 	Confirm bool
+ 	Func    UpdateDisplayFunc
+ 	SubMenu []MenuItem
++	// Dynamic, if set, builds SubMenu each time the item is opened.
++	Dynamic func() []MenuItem
+ }
 diff --git a/cmd/openlcmd/monitor/monitor.go b/cmd/openlcmd/monitor/monitor.go
-index 75dcd6d..b6acacf 100644
+index 75dcd6d..413a205 100644
 --- a/cmd/openlcmd/monitor/monitor.go
 +++ b/cmd/openlcmd/monitor/monitor.go
-@@ -9,7 +9,9 @@ import (
+@@ -3,26 +3,32 @@ package monitor
+ import (
+ 	"context"
+ 	"log"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/bendahl/uinput"
  	"github.com/mafredri/lcm"
  )
  
@@ -501,7 +1138,76 @@ index 75dcd6d..b6acacf 100644
  
  type UpdateDisplayFunc func(context.Context) error
  
-@@ -82,12 +84,22 @@ func (m *Monitor) idle() {
+ type Monitor struct {
+-	ctx    context.Context
+-	cancel context.CancelFunc
+-	lcm    *lcm.LCM
+-	p      *lcm.Power
+-	kbd    uinput.Keyboard
+-	off    bool
+-	home   UpdateDisplayFunc
+-	menu   *menu
+-	actC   chan struct{}
++	ctx     context.Context
++	cancel  context.CancelFunc
++	lcm     *lcm.LCM
++	p       *lcm.Power
++	kbd     uinput.Keyboard
++	mu      sync.Mutex
++	off     bool
++	home    UpdateDisplayFunc
++	homeNav func(dir int)
++	onBtn   func()
++	menu    *menu
++	actC    chan struct{}
+ }
+ 
+ func New(ctx context.Context, name string, l *lcm.LCM, kbd uinput.Keyboard) *Monitor {
+@@ -53,6 +59,17 @@ func (m *Monitor) SetHome(fn UpdateDisplayFunc) {
+ 	m.home = fn
+ }
+ 
++// SetOnButton sets a function called on every button press.
++func (m *Monitor) SetOnButton(fn func()) {
++	m.onBtn = fn
++}
++
++// SetHomeNav sets what Up and Down do on the home screen (e.g. flip
++// through the status pages). Without it they do nothing there.
++func (m *Monitor) SetHomeNav(fn func(dir int)) {
++	m.homeNav = fn
++}
++
+ func (m *Monitor) SetMenu(item MenuItem) {
+ 	m.menu = newMenu(m.lcm, m.home, item)
+ 	if m.home != nil {
+@@ -73,6 +90,25 @@ func (m *Monitor) Send(msg lcm.Message) error {
+ 	return m.lcm.Send(msg)
+ }
+ 
++func (m *Monitor) isOff() bool {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	return m.off
++}
++
++func (m *Monitor) setOff(v bool) {
++	m.mu.Lock()
++	m.off = v
++	m.mu.Unlock()
++}
++
++// ScreenOff turns the display off until the next button press.
++func (m *Monitor) ScreenOff() {
++	m.setOff(true)
++	m.send(lcm.DisplayOff)
++	m.send(lcm.DisplayStatus)
++}
++
+ func (m *Monitor) idle() {
+ 	defer func() {
+ 		if m.p != nil {
+@@ -82,18 +118,28 @@ func (m *Monitor) idle() {
  
  	<-m.actC
  
@@ -521,18 +1227,75 @@ index 75dcd6d..b6acacf 100644
  			return
  		case <-m.actC:
 -		case <-time.After(activityTimeout):
+-			m.off = true
 +		case <-time.After(ActivityTimeout):
- 			m.off = true
++			m.setOff(true)
  			m.send(lcm.DisplayOff)
  			m.send(lcm.DisplayStatus)
-@@ -172,6 +184,19 @@ func (m *Monitor) PowerCycle() {
+ 			m.menu.close()
+ 			<-m.actC
+-			m.off = false
++			m.setOff(false)
+ 		}
+ 	}
+ }
+@@ -113,6 +159,21 @@ func (m *Monitor) recv() {
+ 			case lcm.Fbutton:
+ 				btn := lcm.Button(b.Value()[0])
+ 				log.Printf("Button press: %s", btn)
++				if m.onBtn != nil {
++					m.onBtn()
++				}
++
++				// A press while the screen is off only wakes it.
++				if m.isOff() {
++					m.setOff(false)
++					m.send(lcm.DisplayOn)
++					m.menu.close()
++					select {
++					case m.actC <- struct{}{}:
++					default:
++					}
++					continue
++				}
+ 
+ 				kp := 0
+ 				var action func()
+@@ -120,9 +181,15 @@ func (m *Monitor) recv() {
+ 				case lcm.Up:
+ 					kp = uinput.KeyUp
+ 					action = m.menu.up
++					if m.menu.atHome() && m.homeNav != nil {
++						action = func() { m.homeNav(-1) }
++					}
+ 				case lcm.Down:
+ 					kp = uinput.KeyDown
+ 					action = m.menu.down
++					if m.menu.atHome() && m.homeNav != nil {
++						action = func() { m.homeNav(1) }
++					}
+ 				case lcm.Back:
+ 					kp = uinput.KeyBack
+ 					action = m.menu.back
+@@ -134,7 +201,9 @@ func (m *Monitor) recv() {
+ 				if m.kbd != nil && kp > 0 {
+ 					m.kbd.KeyPress(kp)
+ 				}
+-				action()
++				if action != nil {
++					action()
++				}
+ 
+ 				// Screen is implicitly woken on button
+ 				// press, so reset inactivity timer.
+@@ -172,6 +241,19 @@ func (m *Monitor) PowerCycle() {
  	}
  }
  
 +// RefreshHome redraws the home screen if no menu is open and the
 +// display is on.
 +func (m *Monitor) RefreshHome() {
-+	if m.off || m.menu == nil || !m.menu.atHome() {
++	if m.isOff() || m.menu == nil || !m.menu.atHome() {
 +		return
 +	}
 +	if m.home != nil {
@@ -545,12 +1308,365 @@ index 75dcd6d..b6acacf 100644
  func (m *Monitor) Close() error {
  	m.cancel()
  	return nil
+diff --git a/cmd/openlcmd/pages.go b/cmd/openlcmd/pages.go
+new file mode 100644
+index 0000000..bc94a01
+--- /dev/null
++++ b/cmd/openlcmd/pages.go
+@@ -0,0 +1,347 @@
++package main
++
++// More status pages and Info menus for the AS7004T front panel, laid out
++// like ASUSTOR's own LCD menus (Network, Storage, Temperature, Operation):
++// per-interface address and subnet mask, per-volume total/used/free space,
++// CPU, board and per-disk temperatures, plus pages ADM never had (Plex
++// streams) and ADM's custom display text.
++//
++// Disk data comes from Unraid's own disks.ini, so nothing here wakes a
++// sleeping drive.
++
++import (
++	"context"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"regexp"
++	"sort"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++
++	gnet "github.com/shirou/gopsutil/v3/net"
++)
++
++// tempUnit is C, F or CF (both, like ADM's "45C/113F").
++var tempUnit = "C"
++
++func tempStr(c int) string {
++	f := c*9/5 + 32
++	switch tempUnit {
++	case "F":
++		return fmt.Sprintf("%dF", f)
++	case "CF":
++		return fmt.Sprintf("%dC/%dF", c, f)
++	}
++	return fmt.Sprintf("%dC", c)
++}
++
++type diskInfo struct {
++	name, dev, status, typ string
++	temp                   int
++	hasTemp                bool
++	size, used, free       int64 // KiB
++}
++
++var diskNum = regexp.MustCompile(`^([a-z]+)(\d*)$`)
++
++// disks returns the assigned disks and pool devices from disks.ini,
++// parity first, then data disks in order, then pools.
++func disks() []diskInfo {
++	var out []diskInfo
++	for name, d := range readIniSections("/var/local/emhttp/disks.ini") {
++		// skip empty slots and the boot device (the USB flash drive, or with
++		// internal boot the same SSD as the boot pool listed after it)
++		if d["device"] == "" || strings.HasPrefix(d["status"], "DISK_NP") || d["type"] == "Boot" || d["type"] == "Flash" {
++			continue
++		}
++		di := diskInfo{name: name, dev: d["device"], status: d["status"], typ: d["type"]}
++		if t, err := strconv.Atoi(d["temp"]); err == nil {
++			di.temp, di.hasTemp = t, true
++		}
++		di.size, _ = strconv.ParseInt(d["fsSize"], 10, 64)
++		di.used, _ = strconv.ParseInt(d["fsUsed"], 10, 64)
++		di.free, _ = strconv.ParseInt(d["fsFree"], 10, 64)
++		out = append(out, di)
++	}
++	rank := map[string]int{"Parity": 0, "Data": 1, "Cache": 2}
++	sort.Slice(out, func(i, j int) bool {
++		ri, rj := rank[out[i].typ], rank[out[j].typ]
++		if ri != rj {
++			return ri < rj
++		}
++		mi, mj := diskNum.FindStringSubmatch(out[i].name), diskNum.FindStringSubmatch(out[j].name)
++		if mi != nil && mj != nil && mi[1] == mj[1] {
++			a, _ := strconv.Atoi(mi[2])
++			b, _ := strconv.Atoi(mj[2])
++			return a < b
++		}
++		return out[i].name < out[j].name
++	})
++	return out
++}
++
++// human formats KiB as a short size: 742G, 5.4T.
++func human(kib int64) string {
++	b := float64(kib) * 1024
++	units := []string{"B", "K", "M", "G", "T", "P"}
++	i := 0
++	for b >= 1000 && i < len(units)-1 {
++		b /= 1000
++		i++
++	}
++	if b < 10 && i > 0 {
++		return fmt.Sprintf("%.1f%s", b, units[i])
++	}
++	return fmt.Sprintf("%.0f%s", b, units[i])
++}
++
++// storageLines: the array's total, used and free space (ADM: Storage).
++func storageLines() (string, string) {
++	var size, used, free int64
++	for _, d := range disks() {
++		if d.typ == "Data" {
++			size += d.size
++			used += d.used
++			free += d.free
++		}
++	}
++	if size == 0 {
++		return "Array storage", "not mounted"
++	}
++	return "Used " + human(used) + "/" + human(size), fmt.Sprintf("Free %s %d%%", human(free), free*100/size)
++}
++
++func diskStorageLines(d diskInfo) (string, string) {
++	top := d.name
++	if d.size == 0 {
++		return top, "not mounted"
++	}
++	return top + " " + human(d.size), fmt.Sprintf("Free %s %d%%", human(d.free), d.free*100/d.size)
++}
++
++func diskTempLines(d diskInfo) (string, string) {
++	if !d.hasTemp {
++		return d.name, "asleep"
++	}
++	return d.name, tempStr(d.temp)
++}
++
++// boardTemps reads the IT8728F's temperature inputs (unused inputs read
++// negative or zero and are skipped); ADM shows a "System" temperature.
++func boardTemps() []int {
++	d := hwmonDir("it8728")
++	if d == "" {
++		return nil
++	}
++	var out []int
++	files, _ := filepath.Glob(filepath.Join(d, "temp*_input"))
++	sort.Strings(files)
++	for _, f := range files {
++		if t, ok := readInt(f); ok && t > 0 && t < 127000 {
++			out = append(out, t/1000)
++		}
++	}
++	return out
++}
++
++type iface struct{ name, ip, mask string }
++
++func ifaces(ctx context.Context) []iface {
++	var out []iface
++	list, err := gnet.InterfacesWithContext(ctx)
++	if err != nil {
++		return nil
++	}
++	for _, i := range list {
++		if i.Name == "lo" || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "docker") ||
++			strings.HasPrefix(i.Name, "veth") || strings.HasPrefix(i.Name, "tailscale") || strings.HasPrefix(i.Name, "virbr") {
++			continue
++		}
++		for _, a := range i.Addrs {
++			ip, bits, _ := strings.Cut(a.Addr, "/")
++			if strings.Contains(ip, ":") {
++				continue
++			}
++			n, _ := strconv.Atoi(bits)
++			m := uint32(0xffffffff) << (32 - n)
++			if n == 0 {
++				m = 0
++			}
++			out = append(out, iface{i.Name, ip, fmt.Sprintf("%d.%d.%d.%d", m>>24, m>>16&255, m>>8&255, m&255)})
++		}
++	}
++	return out
++}
++
++// Plex: playing and transcoding streams, read from the local server with
++// the token in its Preferences.xml (never sent anywhere else).
++var plexPrefs = "/mnt/user/appdata/plex/Library/Application Support/Plex Media Server/Preferences.xml"
++
++var plexCache struct {
++	sync.Mutex
++	at          time.Time
++	top, bottom string
++}
++
++var tokenRe = regexp.MustCompile(`PlexOnlineToken="([^"]+)"`)
++
++func plexLines() (string, string) {
++	plexCache.Lock()
++	defer plexCache.Unlock()
++	if time.Since(plexCache.at) < 10*time.Second && !plexCache.at.IsZero() {
++		return plexCache.top, plexCache.bottom
++	}
++	plexCache.at = time.Now()
++	plexCache.top, plexCache.bottom = "Plex", "offline"
++	b, err := os.ReadFile(plexPrefs)
++	if err != nil {
++		plexCache.bottom = "not found"
++		return plexCache.top, plexCache.bottom
++	}
++	m := tokenRe.FindSubmatch(b)
++	if m == nil {
++		plexCache.bottom = "not signed in"
++		return plexCache.top, plexCache.bottom
++	}
++	c := http.Client{Timeout: 3 * time.Second}
++	req, _ := http.NewRequest("GET", "http://127.0.0.1:32400/status/sessions", nil)
++	req.Header.Set("X-Plex-Token", string(m[1]))
++	resp, err := c.Do(req)
++	if err != nil {
++		return plexCache.top, plexCache.bottom
++	}
++	defer resp.Body.Close()
++	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
++	sm := regexp.MustCompile(`<MediaContainer size="(\d+)"`).FindSubmatch(body)
++	if sm == nil {
++		return plexCache.top, plexCache.bottom
++	}
++	n, _ := strconv.Atoi(string(sm[1]))
++	tx := strings.Count(string(body), "<TranscodeSession")
++	switch n {
++	case 0:
++		plexCache.top, plexCache.bottom = "Plex", "idle"
++	case 1:
++		plexCache.top, plexCache.bottom = "Plex", "1 stream"
++	default:
++		plexCache.top, plexCache.bottom = "Plex", fmt.Sprintf("%d streams", n)
++	}
++	if tx > 0 {
++		plexCache.bottom += fmt.Sprintf(" %d tx", tx)
++	}
++	return plexCache.top, plexCache.bottom
++}
++
++// customPages splits ADM-style custom display text (up to 64 characters)
++// into 2x16 pages.
++func customPages(text string) []func() (string, string) {
++	// The panel shows plain ASCII only.
++	text = strings.Map(func(r rune) rune {
++		if r < 32 || r > 126 {
++			return ' '
++		}
++		return r
++	}, text)
++	text = strings.TrimSpace(text)
++	if text == "" {
++		return nil
++	}
++	var lines []string
++	for _, w := range strings.Fields(text) {
++		for len(w) > 16 {
++			lines = append(lines, w[:16])
++			w = w[16:]
++		}
++		if n := len(lines); n > 0 && len(lines[n-1])+1+len(w) <= 16 {
++			lines[n-1] += " " + w
++		} else {
++			lines = append(lines, w)
++		}
++	}
++	var pages []func() (string, string)
++	for i := 0; i < len(lines); i += 2 {
++		top, bottom := lines[i], ""
++		if i+1 < len(lines) {
++			bottom = lines[i+1]
++		}
++		pages = append(pages, func() (string, string) { return top, bottom })
++	}
++	return pages
++}
++
++// emcmd sends a command to Unraid's emhttpd, the same as the web UI's buttons.
++func emcmd(cmd string) error {
++	return exec.Command("/usr/local/sbin/emcmd", cmd).Run()
++}
++
++func arrayState() (state string, missing int) {
++	v := readIni("/var/local/emhttp/var.ini")
++	missing, _ = strconv.Atoi(v["mdNumMissing"])
++	return v["mdState"], missing
++}
++
++// fanOverride asks the plugin's fan curve to run the fan at full speed
++// until the given time.
++func fanOverride(d time.Duration) error {
++	if err := os.MkdirAll("/tmp/as7004t", 0o755); err != nil {
++		return err
++	}
++	return os.WriteFile("/tmp/as7004t/fan_override", []byte(strconv.FormatInt(time.Now().Add(d).Unix(), 10)+"\n"), 0o644)
++}
++
++// dumpAll prints every page and Info screen, 16 characters per line as
++// the panel shows them (openlcmd -dump), for testing without the panel.
++func dumpAll(ctx context.Context, custom string) {
++	clip := func(s string) string {
++		if len(s) > 16 {
++			return s[:16]
++		}
++		return s
++	}
++	p := func(name string, f func() (string, string)) {
++		t, b := f()
++		fmt.Printf("%-16s |%-16s|%-16s|\n", name, clip(t), clip(b))
++	}
++	dt := &diskTemps{}
++	p("page network", func() (string, string) { return hostIP(ctx) })
++	p("page array", arrayLines)
++	p("page storage", storageLines)
++	p("page temps", func() (string, string) { return tempLines(dt) })
++	p("page fan", func() (string, string) { top, _ := hostIP(ctx); return top, fanLine() })
++	p("page plex", plexLines)
++	for i, c := range customPages(custom) {
++		p(fmt.Sprintf("page custom %d", i+1), c)
++	}
++	for i, a := range alertPages(openAlerts()) {
++		p(fmt.Sprintf("alert page %d", i+1), a)
++	}
++	for _, i := range ifaces(ctx) {
++		i := i
++		p("Network/"+i.name, func() (string, string) { return i.ip, i.mask })
++	}
++	p("Storage/Array", storageLines)
++	for _, d := range disks() {
++		d := d
++		p("Storage/"+d.name, func() (string, string) { return diskStorageLines(d) })
++	}
++	p("Temp/CPU", func() (string, string) {
++		if t, ok := cpuTemp(); ok {
++			return "CPU", tempStr(t)
++		}
++		return "CPU", "n/a"
++	})
++	for n, bt := range boardTemps() {
++		name, bt := fmt.Sprintf("Board %d", n+1), bt
++		p("Temp/"+name, func() (string, string) { return name, tempStr(bt) })
++	}
++	for _, d := range disks() {
++		d := d
++		p("Temp/"+d.name, func() (string, string) { return diskTempLines(d) })
++	}
++}
 diff --git a/cmd/openlcmd/status.go b/cmd/openlcmd/status.go
 new file mode 100644
-index 0000000..c3fb359
+index 0000000..dbfcd6a
 --- /dev/null
 +++ b/cmd/openlcmd/status.go
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,183 @@
 +package main
 +
 +// Status readers for Unraid on ASUSTOR hardware. Everything here reads
@@ -616,8 +1732,16 @@ index 0000000..c3fb359
 +	}
 +	top := "Array " + strings.ToLower(state)
 +	bottom := fmt.Sprintf("%s disks", v["mdNumDisks"])
-+	if d := v["mdNumDisabled"]; d != "" && d != "0" {
-+		bottom = fmt.Sprintf("%s disabled!", d)
++	// mdNumDisabled also counts empty parity slots (DISK_NP_DSBL), so count
++	// the assigned disks Unraid has actually disabled.
++	disabled := 0
++	for _, d := range readIniSections("/var/local/emhttp/disks.ini") {
++		if strings.HasPrefix(d["status"], "DISK_DSBL") {
++			disabled++
++		}
++	}
++	if disabled > 0 {
++		bottom = fmt.Sprintf("%d disabled!", disabled)
 +	}
 +	if r := v["mdResync"]; r != "" && r != "0" {
 +		pos, _ := strconv.ParseFloat(v["mdResyncPos"], 64)
@@ -714,7 +1838,7 @@ index 0000000..c3fb359
 +func tempLines(dt *diskTemps) (string, string) {
 +	top := "CPU n/a"
 +	if t, ok := cpuTemp(); ok {
-+		top = fmt.Sprintf("CPU %dC", t)
++		top = "CPU " + tempStr(t)
 +	}
 +	h, asleep, total := dt.get()
 +	bottom := "Disks n/a"
@@ -722,7 +1846,7 @@ index 0000000..c3fb359
 +	case total > 0 && asleep == total:
 +		bottom = "Disks asleep"
 +	case h > 0:
-+		bottom = fmt.Sprintf("Disk max %dC", h)
++		bottom = "Disk max " + tempStr(h)
 +	}
 +	return top, bottom
 +}

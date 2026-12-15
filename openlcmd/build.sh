@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build openlcmd for the AS7004T: mafredri/lcm at a pinned commit plus
-# openlcmd.patch (status pages, rotation, no display timeout, Shutdown and
-# Restart menu, HDD LED). Output: <out>/openlcmd (static linux/amd64 binary).
+# openlcmd.patch (status pages, rotation, no display timeout, ASUSTOR-style Info
+# menus, System and Display menus, plugin alerts, HDD LED). Output: <out>/openlcmd (static linux/amd64 binary).
 #
 # Usage: ./build.sh [out-dir]     (needs git and Go)
 set -euo pipefail
