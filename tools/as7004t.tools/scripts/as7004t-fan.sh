@@ -80,9 +80,14 @@ alarm_repeat() {  # pattern start_var last_var
   as7_beep $1
 }
 
-# Alerts left open by an earlier run are marked resolved: this run raises them again if they still hold.
-# They stay on the LCD until cleared on the settings page.
-for k in fan_stall fan_fail overheat; do as7_alert resolve $k; done
+# Alerts left open by an earlier run (e.g. before Apply on the settings page): the raised minimum
+# starts over, so fan_stall is resolved now; fan_fail and overheat only once their problem is seen
+# gone (so a restart during a failure makes no duplicate entry).
+# Resolved alerts stay on the LCD until cleared on the settings page.
+as7_alert resolve fan_stall
+# a fan that had failed (0 rpm at full speed) is checked at full speed again first, not from the minimum
+carry=0
+as7_alert ongoing fan_fail && { floor=$PWM_MAX; carry=1; }
 while :; do
   (( n % HDD_EVERY == 0 )) && hdd=$(hdd_max)
   cpu=$(as7_cpu_temp)
@@ -180,9 +185,16 @@ while :; do
         as7_notify normal "AS7004T fan spinning again" "$rpm rpm"
       fi
       if (( stalled )); then as7_alert resolve fan_stall; stalled=0; fi
+      if (( carry )); then   # the fan that had failed spins again: resolve it, back to the set minimum
+        floor=$PWM_MIN; carry=0
+        as7_alert resolve fan_fail
+      fi
       stall=0; dead=0
     fi
   fi
+
+  # an overheat alert left open by an earlier run is resolved once this run sees normal temperatures
+  (( n == 0 && !hot )) && as7_alert resolve overheat
 
   n=$((n + 1))
   sleep $INTERVAL 9>&- &   # 9>&-: the sleep must not hold the instance lock after a stop

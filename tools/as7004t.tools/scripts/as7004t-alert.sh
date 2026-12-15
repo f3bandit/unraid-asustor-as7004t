@@ -12,6 +12,7 @@
 #   resolve KEY                                   the problem has ended (it stays on the LCD until cleared)
 #   clear ID|all                                  mark cleared (the settings page)
 #   active                                        open entries (not cleared)
+#   ongoing KEY                                   exit 0 if KEY has an entry not cleared and not resolved
 #
 # Log: /boot/config/plugins/as7004t.tools/alerts.log, one entry per line:
 #   id|key|severity|raised|resolved|cleared|lcd line 1|lcd line 2|file|message
@@ -68,6 +69,10 @@ case "$1" in
   active)
     awk -F'|' '$6==""' $LOGF
     ;;
-  *) echo "usage: $0 raise|event KEY SEVERITY LCD1 LCD2 MESSAGE [FILE] | resolve KEY | clear ID|all | active"; exit 2 ;;
+  ongoing)
+    awk -F'|' -v k="$(clean "$2")" '$2==k && $5=="" && $6=="" {f=1} END{exit !f}' $LOGF
+    exit $?
+    ;;
+  *) echo "usage: $0 raise|event KEY SEVERITY LCD1 LCD2 MESSAGE [FILE] | resolve KEY | clear ID|all | active | ongoing KEY"; exit 2 ;;
 esac
 exit 0

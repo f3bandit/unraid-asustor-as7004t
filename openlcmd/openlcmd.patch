@@ -521,7 +521,7 @@ index 0000000..a9a4bfd
 +	}
 +}
 diff --git a/cmd/openlcmd/main.go b/cmd/openlcmd/main.go
-index eac4d33..6550cd8 100644
+index eac4d33..36389ac 100644
 --- a/cmd/openlcmd/main.go
 +++ b/cmd/openlcmd/main.go
 @@ -3,10 +3,13 @@ package main
@@ -595,7 +595,7 @@ index eac4d33..6550cd8 100644
  	flags := log.Flags()
  	if *enableSystemd {
  		flags ^= (log.Ldate | log.Ltime)
-@@ -62,106 +99,309 @@ func main() {
+@@ -62,106 +99,315 @@ func main() {
  		defer kbd.Close()
  	}
  
@@ -823,7 +823,7 @@ index eac4d33..6550cd8 100644
 +				Confirm: *confirm,
 +				Func: func(context.Context) error {
 +					screen("Spinning down", "all disks", 2*time.Second)
-+					return emcmd("cmdSpinDownAll=Apply")
++					return emcmd("cmdSpindownAll=Apply") // as Unraid's own Spin Down button (ToggleState.php)
  				},
 -				{
 -					Name: "System",
@@ -936,7 +936,13 @@ index eac4d33..6550cd8 100644
 +			{
 +				Name: "Screen off",
 +				Func: func(context.Context) error {
-+					mon.ScreenOff()
++					// The menu redraws itself when this returns: turn the
++					// screen off after that, not before, so the redraw
++					// cannot leave it lit. Any button wakes it.
++					go func() {
++						time.Sleep(300 * time.Millisecond)
++						mon.ScreenOff()
++					}()
 +					return nil
 +				},
 +			},
