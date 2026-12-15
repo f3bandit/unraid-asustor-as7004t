@@ -145,6 +145,8 @@ Shutdown, Restart), the HDD LED and a quiet fan curve, with a settings page unde
 | **Front buttons** | Shutdown and Restart in the System menu on or off, confirm prompt on or off |
 | **HDD LED** | LED control on or off, 2 Hz blink while the disks are busy, fast blink on a problem |
 | **Fan curve** | On or off, minimum speed, the hard-drive and CPU temperatures where the fan speeds up, how often it checks |
+| **Dashboard** | The **AS7004T Fan** tile (fan speed, CPU and hottest-drive temperatures, fan curve state, CPU cap and power) replaces Unraid's Airflow tile, which lists all three fan headers although the case holds one fan |
+| **CPU clock cap** | On or off, highest clock, turbo. On by default (2600 MHz, turbo off): a CPU rated higher than the factory Core i3-4330, such as an 84 W i5-4570 or i7-4790, can reset the NAS under heavy all-core load like Plex credits detection |
 
 It needs the **asustor Platform Drivers** plugin by Terebi42 (from Apps) for the `asustor_it87` driver;
 without it the LCD and buttons still work, and the settings page says that fan and LED control are off.
@@ -159,7 +161,8 @@ After installing, its icon under **Plugins** opens the settings page.
 
 It replaces the go-file lines from earlier setups that started `openlcmd` and the fan curve: when it
 finds them it comments them out (the go file is saved first as `go.pre-as7004t-tools`). Use its fan
-curve instead of Dynamix Auto Fan, or switch the curve off in its settings to keep Auto Fan.
+curve instead of Dynamix Auto Fan, or switch the curve off in its settings to keep Auto Fan: two fan
+controllers fight over the fan, and the Dashboard tile warns when Auto Fan is running.
 
 ## Phosphor theme (optional)
 

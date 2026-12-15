@@ -52,6 +52,9 @@ $at_cpu = as7004t_cpu();
 <dl><dt>_(CPU: full speed at)_:</dt><dd><?=as7004t_number('FAN_CPU_HIGH', $at, 31, 100)?> °C</dd></dl>
 <dl><dt>_(Check temperatures every)_:</dt><dd><?=as7004t_number('FAN_INTERVAL', $at, 5, 300)?> _(seconds)_</dd></dl>
 
+<div class="title"><span class="left"><i class="fa fa-th-large title"></i>_(Dashboard)_</span></div>
+<dl><dt>_(Replace Unraid's Airflow tile)_:</dt><dd><?=as7004t_yesno('DASH_REPLACE_AIRFLOW', $at)?> _(Yes: the AS7004T Fan tile replaces the built-in Airflow tile, which lists all three fan headers although the case holds one fan. No: to show Airflow again, tick Fan Information under Tile Management on the Dashboard)_</dd></dl>
+
 <div class="title"><span class="left"><i class="fa fa-microchip title"></i>_(CPU clock cap)_</span></div>
 <?if (($at['CPU_CAP'] ?? 'yes') !== 'yes' && stripos($at_cpu['model'], 'i3-4330') === false):?>
 <p class="notice">_(The CPU clock cap is off. Installed CPU:)_ <?=htmlspecialchars($at_cpu['model'])?>. _(Heavy all-core work such as Plex credits detection can make it draw more than the board delivers, and the NAS will reset. Turn the cap back on unless this CPU is the factory Core i3-4330)_.</p>

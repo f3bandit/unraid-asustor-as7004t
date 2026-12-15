@@ -1,0 +1,4 @@
+Menu="Dashboard:0"
+Cond="version_compare(parse_ini_file('/etc/unraid-version')['version'],'6.12.0','>=')"
+---
+<?php include '/usr/local/emhttp/plugins/as7004t.tools/include/dashboard.php'; ?>
