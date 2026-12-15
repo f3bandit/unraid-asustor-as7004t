@@ -2,17 +2,22 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "as7004t.tools">
 <!ENTITY author    "f3bandit">
-<!ENTITY version   "2026.12.15a">
+<!ENTITY version   "2026.12.15b">
 <!ENTITY github    "f3bandit/unraid-asustor-as7004t">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
 <!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
-<!ENTITY pkgSHA    "e8fff4fc1f68240d71900d202efd3cd13d6f4de1d494369327d565ccde46e20d">
+<!ENTITY pkgSHA    "8721943cbb44979e37726f5d18e88c625b479ae30e82700855722f79de87e2fc">
 <!ENTITY pkg       "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" launch="Settings/AS7004TTools" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
 
 <CHANGES>
+### 2026.12.15b
+- AS7004T case picture for the Dashboard's System tile: installed with Unraid's other device images
+  (/usr/local/emhttp/webGui/images) and set as the case model on first install, unless another case
+  was picked. Uninstalling resets the case model to Unraid's default if it still shows this picture.
+
 ### 2026.12.15a
 - Dashboard tile "AS7004T Fan": fan speed and PWM, CPU and hottest-drive temperatures, fan curve state,
   CPU clock cap and package power, and a warning when another fan controller (Dynamix Auto Fan) is running.
@@ -58,6 +63,22 @@ if grep -qE '^[^#]*(plugins/openlcmd/start\.sh|as7004t-fan/as7004t-fan\.sh)' $go
   echo "go file: the old openlcmd and fan curve lines are now commented out (backup: go.pre-as7004t-tools)"
 fi
 
+# AS7004T case picture for the Dashboard's System tile, kept with Unraid's other device images.
+# It is set as the case model once, on the first install, unless another case was already picked
+# (Unraid's default, or the picture from the older AS7004T setup script, count as not picked).
+img=/usr/local/emhttp/webGui/images/as7004t.png
+install -m 0644 &emhttp;/images/as7004t.png $img
+dyn=/boot/config/plugins/dynamix
+if [ ! -f &pkg;/case-model.set ]; then
+  cur=$(cat $dyn/case-model.cfg 2>/dev/null)
+  if [ -z "$cur" ] || { [ "$cur" = case-model.png ] &amp;&amp; cmp -s $dyn/case-model.png $img; }; then
+    mkdir -p $dyn
+    printf 'as7004t.png' > $dyn/case-model.cfg
+    echo "Case picture: set to the AS7004T (Dashboard, System tile)."
+  fi
+  touch &pkg;/case-model.set
+fi
+
 &emhttp;/scripts/rc.as7004t start
 echo "AS7004T Front panel tools &version; installed. Settings: Settings, User Utilities, AS7004T Front Panel Tools."
 </INLINE>
@@ -67,6 +88,12 @@ echo "AS7004T Front panel tools &version; installed. Settings: Settings, User Ut
 <INLINE>
 &emhttp;/scripts/rc.as7004t stop 2>/dev/null
 removepkg &name;-&version; 2>/dev/null
+rm -f /usr/local/emhttp/webGui/images/as7004t.png
+if [ "$(cat /boot/config/plugins/dynamix/case-model.cfg 2>/dev/null)" = as7004t.png ]; then
+  rm -f /boot/config/plugins/dynamix/case-model.cfg
+  echo "Case picture: back to Unraid's default."
+fi
+rm -f &pkg;/case-model.set
 rm -rf &emhttp;
 rm -f &pkg;/&name;-*.txz
 echo "AS7004T Front panel tools removed. Settings stay in &pkg;."

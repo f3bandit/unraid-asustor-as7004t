@@ -146,6 +146,7 @@ Shutdown, Restart), the HDD LED and a quiet fan curve, with a settings page unde
 | **HDD LED** | LED control on or off, 2 Hz blink while the disks are busy, fast blink on a problem |
 | **Fan curve** | On or off, minimum speed, the hard-drive and CPU temperatures where the fan speeds up, how often it checks |
 | **Dashboard** | The **AS7004T Fan** tile (fan speed, CPU and hottest-drive temperatures, fan curve state, CPU cap and power) replaces Unraid's Airflow tile, which lists all three fan headers although the case holds one fan |
+| **Case picture** | Installs the AS7004T picture with Unraid's other device images and sets it as the System tile's case model on first install (unless another case was picked) |
 | **CPU clock cap** | On or off, highest clock, turbo. On by default (2600 MHz, turbo off): a CPU rated higher than the factory Core i3-4330, such as an 84 W i5-4570 or i7-4790, can reset the NAS under heavy all-core load like Plex credits detection |
 
 It needs the **asustor Platform Drivers** plugin by Terebi42 (from Apps) for the `asustor_it87` driver;
