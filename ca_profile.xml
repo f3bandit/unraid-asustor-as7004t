@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <CommunityApplications>
-  <Profile>Unraid on the ASUSTOR AS7004T NAS, by f3bandit: the **AS7004T Front panel tools** plugin (LCD status pages and screen timeout, front buttons with Shutdown/Restart, HDD LED and a quiet fan curve, with a settings page under Settings, User Utilities), plus the installer and hardware notes for running Unraid on this NAS. Support and source: https://github.com/f3bandit/unraid-asustor-as7004t</Profile>
+  <Profile>Unraid plugins by f3bandit. **AS7004T Front panel tools**: Unraid on the ASUSTOR AS7004T NAS (LCD status pages and screen timeout, front buttons with Shutdown/Restart, HDD LED and a quiet fan curve, with a settings page under Settings, User Utilities), plus the installer and hardware notes for running Unraid on this NAS; source and support: https://github.com/f3bandit/unraid-asustor-as7004t. **Otogakure**: a mostly offline music player that plays the music on your server on your Sonos speakers from its own web page, with no Sonos app, account or streaming service; source and support: https://github.com/f3bandit/unraid-otogakure</Profile>
   <Icon>https://raw.githubusercontent.com/f3bandit/unraid-asustor-as7004t/main/assets/as7004t-tools.svg</Icon>
   <WebPage>https://github.com/f3bandit/unraid-asustor-as7004t</WebPage>
 </CommunityApplications>
