@@ -128,7 +128,8 @@ while :; do
 
   # Full speed asked for from the LCD menu (System > Fan full 5 min).
   if [[ -f $AS7_TMP/fan_override ]]; then
-    if (( $(cat $AS7_TMP/fan_override 2>/dev/null || echo 0) > $(date +%s) )); then target=$PWM_MAX
+    # as7_num: only a plain number may reach the arithmetic, which would evaluate anything else
+    if (( $(as7_num "$(cat $AS7_TMP/fan_override 2>/dev/null)" 0) > $(date +%s) )); then target=$PWM_MAX
     else rm -f $AS7_TMP/fan_override; fi
   fi
 
