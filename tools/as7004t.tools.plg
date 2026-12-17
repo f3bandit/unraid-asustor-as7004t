@@ -2,17 +2,24 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "as7004t.tools">
 <!ENTITY author    "f3bandit">
-<!ENTITY version   "2026.12.15d">
+<!ENTITY version   "2026.12.17">
 <!ENTITY github    "f3bandit/unraid-asustor-as7004t">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&github;/main/tools/as7004t.tools.plg">
 <!ENTITY pkgURL    "https://github.com/&github;/releases/download/as7004t-tools-&version;/&name;-&version;.txz">
-<!ENTITY pkgSHA    "dde037df667ed36e4fbe051d9abb6c9bbb01d968f9edb46c64e41ffff15c3c4f">
+<!ENTITY pkgSHA    "b639e076723a8d28c8a948b7bc65d02bb1b58f2f7df395da1d87fb3ad0b07cca">
 <!ENTITY pkg       "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" min="7.2.0" icon="tachometer" launch="Settings/AS7004TTools" pluginURL="&pluginURL;" support="https://github.com/&github;/issues">
 
 <CHANGES>
+### 2026.12.17
+- Buzzer: every new alert now beeps, not only the fan, overheat and reset alarms: five beeps for an
+  alert (such as a disk error, missing disk, pool fault or SMART warning the LCD reports), one for a
+  warning. Follows the "Beep on problems" setting; the fan, overheat and reset alarms keep their own beeps.
+- Buzzer: all beeps now play at 2.5 kHz, the loudest pitch of the AS7004T's buzzer (the patterns still
+  differ by rhythm), so they're much easier to hear.
+
 ### 2026.12.15d
 - Fix: LCD System > Spin down disks did nothing (it sent the wrong command name to Unraid).
 - Fix: applying settings during a fan failure or overheating no longer closes the alert and opens a

@@ -28,6 +28,14 @@ flock -w 10 7 || { echo "alert log busy" >&2; exit 2; }
 clean() { printf '%s' "$1" | tr -d '|\r' | tr '\n' ' '; }
 now=$(date '+%F %T')
 
+# A new alert beeps on the front-panel buzzer (five beeps for an alert, one for a warning), unless the
+# caller sounds its own alarm (AS7_ALERT_QUIET set: the fan curve and the reset check, through as7_alert).
+alert_beep() {
+  [[ -n $AS7_ALERT_QUIET ]] && return 0
+  as7_load_cfg
+  case "$1" in alert) as7_beep error ;; warning) as7_beep once ;; esac
+}
+
 add() {  # key severity lcd1 lcd2 message file resolved
   local id
   id=$(( $(awk -F'|' 'BEGIN{m=0} $1+0>m{m=$1+0} END{print m}' $LOGF) + 1 ))
@@ -53,10 +61,12 @@ case "$1" in
     # open and still ongoing: nothing new
     awk -F'|' -v k="$(clean "$2")" '$2==k && $5=="" && $6=="" {f=1} END{exit !f}' $LOGF && exit 1
     add "$2" "$3" "$4" "$5" "$6" "$7" ""
+    alert_beep "$3"
     ;;
   event)
     [[ -n $2 ]] || exit 2
     add "$2" "$3" "$4" "$5" "$6" "$7" "$now"
+    alert_beep "$3"
     ;;
   resolve)
     edit -v k="$(clean "$2")" '$2==k && $5=="" { $5=now } { print }'

@@ -195,7 +195,7 @@ new file mode 100644
 index 0000000..51b2826
 --- /dev/null
 +++ b/cmd/openlcmd/beep.go
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,116 @@
 +package main
 +
 +// Front-panel buzzer for the ASUSTOR AS7004T. ADM's hardware library
@@ -220,16 +220,18 @@ index 0000000..51b2826
 +	sndTone = 0x02
 +)
 +
-+// beepPatterns: tone (Hz), on time, off time, repeats.
++// beepPatterns: tone (Hz), on time, off time, repeats. All at 2.5 kHz, the
++// AS7004T buzzer's loudest pitch; the patterns differ by rhythm.
 +var beepPatterns = map[string]struct {
 +	hz      int32
 +	on, off time.Duration
 +	n       int
 +}{
-+	"fail":  {1000, 800 * time.Millisecond, 300 * time.Millisecond, 3}, // fan failed: three long
-+	"hot":   {2000, 150 * time.Millisecond, 100 * time.Millisecond, 4}, // overheating: four quick
-+	"reset": {1500, 400 * time.Millisecond, 300 * time.Millisecond, 2}, // unexpected reset: two
-+	"once":  {1000, 300 * time.Millisecond, 0, 1},                      // fan stalled and recovered: one
++	"fail":  {2500, 800 * time.Millisecond, 300 * time.Millisecond, 3}, // fan failed: three long
++	"hot":   {2500, 150 * time.Millisecond, 100 * time.Millisecond, 4}, // overheating: four quick
++	"reset": {2500, 400 * time.Millisecond, 300 * time.Millisecond, 2}, // unexpected reset: two
++	"once":  {2500, 300 * time.Millisecond, 0, 1},                      // fan stalled and recovered: one
++	"error": {2500, 200 * time.Millisecond, 150 * time.Millisecond, 5}, // any other new alert (disk errors...): five
 +}
 +
 +var eventRe = regexp.MustCompile(`\bevent\d+\b`)
@@ -563,7 +565,7 @@ index eac4d33..36389ac 100644
 +	customText := flag.String("custom-text", "", "Custom text for the 'custom' page (up to 64 characters)")
 +	unit := flag.String("temp-unit", "C", "Temperature unit: C, F or CF (both)")
 +	prefs := flag.String("plex-prefs", plexPrefs, "Plex Media Server Preferences.xml (for the local server's token)")
-+	beepPattern := flag.String("beep", "", "Beep on the PC speaker and exit: fail, hot, reset or once")
++	beepPattern := flag.String("beep", "", "Beep on the PC speaker and exit: fail, hot, reset, error or once")
 +	dump := flag.Bool("dump", false, "Print every status page and Info screen as the panel shows them, and exit (no panel needed)")
  
  	flag.Parse()

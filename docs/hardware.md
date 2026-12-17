@@ -135,7 +135,8 @@ The board has a buzzer on the PC speaker. ADM's hardware library (`libdenlow`, `
 programs PIT channel 2 for the tone (port `0x43` = `0xB6`, divisor to `0x42`) and switches it on and off with
 bits 0-1 of port `0x61`. Linux's `pcspkr` driver, built into Unraid's kernel, drives the same hardware as the
 input device `PC Speaker` (`/dev/input/eventN`): write `EV_SND`/`SND_TONE` events with the frequency in Hz, 0 to
-stop. `openlcmd -beep fail|hot|reset|once` plays the plugin's alarm patterns.
+stop. `openlcmd -beep fail|hot|reset|error|once` plays the plugin's alarm patterns. The buzzer is loudest at
+about 2.5 kHz (tested by ear from 1 to 4 kHz), so every pattern uses that pitch and they differ by rhythm.
 
 ## Infrared receiver
 

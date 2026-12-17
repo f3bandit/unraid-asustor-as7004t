@@ -91,7 +91,7 @@ $at_mit_now = $at_mit['running'] ? _('on') : _('off');
 <dl><dt>_(Hard drive limit)_:</dt><dd><?=as7004t_number('FAILSAFE_HDD', $at, 40, 70)?> &deg;C _(back to the curve 3 &deg;C below)_</dd></dl>
 
 <div class="title"><span class="left"><i class="fa fa-bell title"></i>_(Buzzer)_</span></div>
-<dl><dt>_(Beep on problems)_:</dt><dd><?=as7004t_yesno('BEEP_ENABLE', $at)?> _(the board's buzzer: three long beeps for a failed fan, four quick beeps for overheating, two beeps after an unexpected reset, one beep when the fan guard had to raise the fan speed)_</dd></dl>
+<dl><dt>_(Beep on problems)_:</dt><dd><?=as7004t_yesno('BEEP_ENABLE', $at)?> _(the board's buzzer: three long beeps for a failed fan, four quick beeps for overheating, two beeps after an unexpected reset, one beep when the fan guard had to raise the fan speed, five beeps for any other new alert such as a disk error, one for a new warning)_</dd></dl>
 <dl><dt>_(Repeat the fan and overheat alarms every)_:</dt><dd><?=as7004t_number('BEEP_REPEAT', $at, 0, 60)?> _(minutes while the problem lasts (0 = beep once); any front button silences the alarm until the next problem)_</dd></dl>
 <dl><dt>_(Test)_:</dt><dd><input type="button" id="as7_beep" value="_(Test beep)_"> <span id="as7_beepst"></span></dd></dl>
 
