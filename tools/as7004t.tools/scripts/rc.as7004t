@@ -90,11 +90,21 @@ cpu_apply() {
 # CPU vulnerability mitigations (Spectre, Meltdown and the rest): the kernel's default is on.
 # Off adds mitigations=off to the Unraid boot entries (GRUB for internal boot, syslinux for a USB
 # flash boot); it takes effect at the next boot. A copy of each file is kept before the first change.
+# On removes the option only where this plugin added it (a marker per file on the flash drive says so):
+# a mitigations=off the user put there stays.
 mit_apply() {
-  local want=${CPU_MITIGATIONS:-on} f changed
+  local want=${CPU_MITIGATIONS:-on} f changed mark had
   for f in /boot/grub/grub.cfg /boot/syslinux/syslinux.cfg; do
     [[ -f $f ]] || continue
     [[ -f $f.as7004t-bak ]] || cp -p "$f" "$f.as7004t-bak"
+    mark=$AS7_FLASH/mitigations-added.${f##*/}
+    had='(^|[[:space:]])mitigations=off([[:space:]]|$)'
+    if [[ $want == off ]]; then
+      # added by a version without the marker: it is in the file now and was not in the first copy
+      [[ -f $mark ]] || { grep -qE "$had" "$f" && ! grep -qE "$had" "$f.as7004t-bak" && touch "$mark"; }
+    elif [[ ! -f $mark ]]; then
+      continue
+    fi
     changed=$f.as7004t-new
     if [[ $f == */grub.cfg ]]; then
       if [[ $want == off ]]; then
@@ -112,9 +122,18 @@ mit_apply() {
     # only replace the file when the edit kept every line
     if [[ -s $changed ]] && [[ $(wc -l < "$changed") == $(wc -l < "$f") ]]; then
       if ! cmp -s "$f" "$changed"; then
-        cat "$changed" > "$f"; sync
-        log "CPU mitigations $want in $f: takes effect at the next boot"
+        # marker first: if the power goes between the two, the option can still be removed later
+        [[ $want == off ]] && { grep -qE "$had" "$f" || touch "$mark"; }
+        chmod --reference="$f" "$changed"; sync
+        if mv -f "$changed" "$f"; then   # swapped in one step: the boot file is never half written
+          sync
+          log "CPU mitigations $want in $f: takes effect at the next boot"
+        else
+          log "CPU mitigations: could not replace $f, left as it was"
+          rm -f "$changed"; continue
+        fi
       fi
+      [[ $want == off ]] || rm -f "$mark"
     else
       log "CPU mitigations: could not edit $f, left as it was"
     fi

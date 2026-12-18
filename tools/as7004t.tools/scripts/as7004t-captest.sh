@@ -4,7 +4,7 @@
 #
 # The load is numpy matrix multiplication on all threads (OpenBLAS, AVX2/FMA): the same load that
 # reset the NAS at 3.0 GHz and held at 2.6 GHz for 10 minutes on the i5-4570. numpy is installed
-# with pip into RAM (/tmp) for the test and is gone after a reboot. Needs Python 3 with pip, which
+# with pip into RAM (a root-only folder in /tmp) for the test and is gone after a reboot. Needs Python 3 with pip, which
 # stock Unraid does not include (the Python Toolkit plugin by Kurotaku provides it).
 #
 # Steps up from the start clock; each step runs the load for the set time. The first step that
@@ -18,7 +18,8 @@
 # Copyright (C) 2026 f3bandit. MIT License.
 . /usr/local/emhttp/plugins/as7004t.tools/scripts/as7004t-lib.sh
 ST=$AS7_FLASH/captest
-NP=$AS7_TMP/np
+RUN=/tmp/as7004t-captest   # what root runs: only root may write here
+NP=$RUN/np
 CONFIRM_SECS=600
 CPU=/sys/devices/system/cpu
 mkdir -p $ST $AS7_TMP
@@ -53,7 +54,7 @@ pkg_watts() {  # average package power over 2 s
 run_load() {
   local mhz=$1 secs=$2 pid end t w maxw=0 maxt=0
   set_clock $mhz
-  OPENBLAS_NUM_THREADS=$(nproc) PYTHONPATH=$NP setsid python3 $AS7_TMP/load.py $secs >$AS7_TMP/load.out 2>&1 </dev/null 8>&- &
+  OPENBLAS_NUM_THREADS=$(nproc) PYTHONPATH=$NP setsid python3 $RUN/load.py $secs >$RUN/load.out 2>&1 </dev/null 8>&- &
   pid=$!
   end=$(( $(date +%s) + secs + 30 ))
   while kill -0 $pid 2>/dev/null; do
@@ -66,7 +67,7 @@ run_load() {
     (( $(date +%s) > end )) && { kill $pid; break; }
   done
   wait $pid 2>/dev/null
-  grep -q '^done' $AS7_TMP/load.out || { log "$mhz MHz: the load did not run: $(tail -n 2 $AS7_TMP/load.out | tr '\n' ' ')"; return 3; }
+  grep -q '^done' $RUN/load.out || { log "$mhz MHz: the load did not run: $(tail -n 2 $RUN/load.out | tr '\n' ' ')"; return 3; }
   log "$mhz MHz: passed $secs s (max ${maxw} W, ${maxt} C)"
   return 0
 }
@@ -92,6 +93,10 @@ start)
   : > $ST/log; rm -f $ST/state
   st_set status preparing start $start step $step secs $secs passed "" current "" recommended "" phase ""
   log "CPU cap test: $(sed -n 's/^model name\s*:\s*//p' /proc/cpuinfo | head -n1), start $start MHz, step $step MHz, $secs s per step"
+  # A folder that is already there is used only when it is root's own and closed to everyone else.
+  if ! mkdir -m 700 $RUN 2>/dev/null && [[ -L $RUN || ! -d $RUN || $(stat -c '%u %a' $RUN) != "0 700" ]]; then
+    finish error "" "$RUN exists and is not a root-only folder: test not run"; exit 1
+  fi
   if ! command -v python3 >/dev/null || ! python3 -m pip --version >/dev/null 2>&1; then
     finish error "" "Python 3 with pip is not installed (install the Python Toolkit plugin from Apps): test not run"; exit 1
   fi
@@ -101,7 +106,7 @@ start)
       finish error "" "could not install numpy (no internet, or pip failed): test not run"; exit 1
     fi
   fi
-  cat > $AS7_TMP/load.py <<'EOF'
+  cat > $RUN/load.py <<'EOF'
 import sys, time
 import numpy as np
 dur = float(sys.argv[1])
